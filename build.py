@@ -16,6 +16,9 @@ RIDE_CODE_NAME = "Marchkov-Lite-乘车码-0.4.1"
 VERSION = "0.6.5"
 HOME_LAUNCHER_NAME = f"Marchkov-Lite-出码-{VERSION}"
 SCRIPTABLE_NAME = f"Marchkov-Lite-{VERSION}"
+SAFARI_VERSION = "0.7.0"
+SAFARI_LAUNCHER_NAME = f"Marchkov-Lite-Safari-{SAFARI_VERSION}"
+SAFARI_LAUNCH_URL = "https://wproc.pku.edu.cn/v2/site/index#marchkov=qr"
 DAY_CHOICES = ["今天", "明天", "后天", "3 天后", "4 天后", "5 天后", "6 天后"]
 
 
@@ -243,12 +246,16 @@ def make_workflow(name, actions, webpage=True):
     }
 
 
+def url_launcher(name, target, action_key):
+    return make_workflow(name, [
+        action("url", UUID=workflow_uuid(action_key), WFURLActionURL=target),
+        action("openurl", WFInput=variable(action_output(action_key, "URL"))),
+    ], webpage=False)
+
+
 def home_launcher():
     target = f"scriptable:///run/{SCRIPTABLE_NAME}?mode=qr"
-    return make_workflow(HOME_LAUNCHER_NAME, [
-        action("url", UUID=workflow_uuid("scriptable-url"), WFURLActionURL=target),
-        action("openurl", WFInput=variable(action_output("scriptable-url", "URL"))),
-    ], webpage=False)
+    return url_launcher(HOME_LAUNCHER_NAME, target, "scriptable-url")
 
 
 def main():
@@ -257,14 +264,19 @@ def main():
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--ride-code", action="store_true", help="Build the Safari boarding-code shortcut")
     variant.add_argument("--home-launcher", action="store_true", help="Build the Scriptable home-screen launcher")
+    variant.add_argument("--safari-launcher", action="store_true", help="Build the Safari Userscripts launcher")
     parser.add_argument("--unsigned", action="store_true", help="Write the raw plist for inspection")
     args = parser.parse_args()
-    name = HOME_LAUNCHER_NAME if args.home_launcher else (RIDE_CODE_NAME if args.ride_code else SHORTCUT_NAME)
+    name = SAFARI_LAUNCHER_NAME if args.safari_launcher else (
+        HOME_LAUNCHER_NAME if args.home_launcher else (RIDE_CODE_NAME if args.ride_code else SHORTCUT_NAME)
+    )
     output = (args.output or Path(f"{name}.shortcut")).resolve()
     if output.suffix != ".shortcut":
         parser.error("--output must end with .shortcut")
 
-    if args.home_launcher:
+    if args.safari_launcher:
+        definition = url_launcher(SAFARI_LAUNCHER_NAME, SAFARI_LAUNCH_URL, "safari-url")
+    elif args.home_launcher:
         definition = home_launcher()
     else:
         query_script = (ROOT / "query.js").read_text(encoding="utf-8")

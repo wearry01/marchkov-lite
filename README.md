@@ -2,9 +2,23 @@
 
 Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具，支持查看已有预约的乘车码，以及按当前位置预约燕园与新燕园之间的班车。
 
-[安装](#安装) · [用法](#用法) · [进阶](#进阶) · [Q&A](#qa)
+[Safari 版](#safari-版) · [Scriptable 版](#scriptable-版) · [用法](#用法) · [进阶](#进阶) · [Q&A](#qa)
 
 ## 安装
+
+### Safari 版
+
+Safari 版 0.7.0 为试用版，可独立完成出码、定位预约和临时码查询。登录和会话留在 Safari。
+
+1. 安装 [Userscripts](https://apps.apple.com/cn/app/userscripts/id1463298887)，打开一次 App，在 Safari 中启用扩展并授权它访问 `wproc.pku.edu.cn`。[Userscripts 安装说明](https://github.com/quoid/userscripts#ios-ipados)
+2. 在 Safari 打开[脚本下载链接](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.7.0/Marchkov-Lite-Safari-0.7.0.user.js)，点 Safari 的 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
+3. 导入[已签名的 Safari 启动器](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.7.0/Marchkov-Lite-Safari-0.7.0.shortcut)，在「快捷指令」里将它添加到主屏幕。启动器通过系统默认浏览器打开网页，请用 Safari 运行。[Apple 默认浏览器说明](https://support.apple.com/guide/iphone/change-the-default-apps-iphc57feab64/27/ios/27)
+
+点一下主屏幕图标会打开班车网页并查询前后 10 分钟内的预约。需要登录时，按 IAAA 页面提示操作，跳回班车页后继续。没有临近预约时，点「定位找车」，脚本会尝试获取临时码，或者在你确认后预约并出码。
+
+如果希望**没有预约时也能一键订车**，在班车页点「设置一键预约」，复制专属地址，粘贴到 Safari 启动器的「URL」动作中。这一步只做一次。以后从此入口启动，脚本会在需要时自动定位和预约。请把专属地址留在自己的设备上，它用于授权这个入口执行预约。[打开设置页](https://wproc.pku.edu.cn/v2/site/index#marchkov=setup)
+
+### Scriptable 版
 
 开始前，准备好可以使用北大班车服务的校内账号，并在 iPhone 上安装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)。
 
@@ -51,7 +65,7 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具，支持�
 
 ### 学号和密码交给谁？
 
-学号和密码只在 Scriptable 内打开的北大官方 IAAA 页面填写，由校方完成认证。会话 Cookie 由内置网页管理，脚本借助该会话直接向北大班车系统查询预约、提交预约和获取乘车码。
+学号和密码只在北大官方 IAAA 页面填写，由校方完成认证。会话 Cookie 由 Safari 或 Scriptable 的内置网页管理。脚本借助当前网页的会话直接向北大班车系统查询预约、提交预约和获取乘车码。
 
 ### 划掉 Scriptable 后为什么有时要重新登录？
 
@@ -76,6 +90,8 @@ Lite 把上车前取码和临时预约下一班这两件常用操作放进两个
 ```sh
 python3 build_scriptable.py --javascript-output Marchkov-Lite-0.6.5.js
 python3 build.py --home-launcher
+python3 build_safari.py
+python3 build.py --safari-launcher
 ```
 
 项目代码采用 [MIT 许可](LICENSE)。二维码由本机的 [qrcode-generator 2.0.4](vendor/qrcode-generator-LICENSE.txt) 绘制，该库附有自己的 MIT 许可。
