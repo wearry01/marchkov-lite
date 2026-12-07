@@ -6,13 +6,13 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具。在 Saf
 
 ## 安装
 
-准备好能使用北大班车服务的校内账号和 iPhone。主屏幕启动器会通过默认浏览器打开班车页，请使用 Safari。[Apple 默认浏览器说明](https://support.apple.com/guide/iphone/change-the-default-apps-iphc57feab64/27/ios/27)
+准备好能使用北大班车服务的校内账号和 iPhone。主屏幕书签会在默认浏览器中打开，请将 Safari 设为默认浏览器。[Apple 默认浏览器说明](https://support.apple.com/guide/iphone/change-the-default-apps-iphc57feab64/27/ios/27)
 
 1. 安装 [Userscripts](https://apps.apple.com/cn/app/userscripts/id1463298887)，打开一次 App。在 Safari 中启用扩展并授权它访问 `wproc.pku.edu.cn`。[Userscripts 安装说明](https://github.com/quoid/userscripts#ios-ipados)
-2. 在 iPhone 上使用 Safari 打开[网页脚本 0.7.1](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.7.1/Marchkov-Lite-Safari-0.7.1.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
-3. 导入[已签名的 Safari 启动器](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.7.1/Marchkov-Lite-Safari-0.7.1.shortcut)。在「快捷指令」中打开编辑页，在「详细信息」中选择「添加到主屏幕」。[Apple 主屏幕设置指南](https://support.apple.com/en-lamr/guide/shortcuts/apd735880972/ios)
+2. 在 iPhone 上使用 Safari 打开[网页脚本 0.7.2](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.7.2/Marchkov-Lite-Safari-0.7.2.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
+3. 在 Safari 打开[班车出码页](https://wproc.pku.edu.cn/v2/site/index?marchkov=qr)。如果出现 IAAA，先完成登录，等页面跳回班车页。关掉出码面板后，点「共享 → 添加到主屏幕」。如果看到「作为网页 App 打开」开关，请关闭它，再点「添加」。这样主屏幕图标会在 Safari 中打开，沿用 Userscripts 和原来的登录会话。[Apple 书签指南](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios) · [WebKit 主屏幕书签说明](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/#every-site-can-be-a-web-app-on-ios-and-ipados)
 
-升级时，在 Userscripts 中替换旧脚本，然后直接使用已安装的 Safari 启动器或已绑定的专属地址。
+升级时，在 Userscripts 中用新版替换旧脚本。
 
 ## 用法
 
@@ -32,6 +32,12 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具。在 Saf
 如果前后 10 分钟内有满座或已到发车时间的同方向班次，脚本会先尝试获取班车系统签发的临时码。否则会从当天起查到未来第 7 天，优先使用相同日期的已有同向预约，或找到最早一班有余座、尚未发车的车。确认预约后可直接显示该班二维码。
 
 ## 进阶
+
+### 快捷指令启动器（可选）
+
+想绑定自动预约、操作按钮、Siri 或轻点背面时，可以导入[已签名的 Safari 启动器](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.7.2/Marchkov-Lite-Safari-0.7.2.shortcut)。也可以打开它的编辑页，从「详细信息」中添加到主屏幕。已经安装或绑定过的 Safari 启动器可直接使用。[Apple 快捷指令主屏幕设置指南](https://support.apple.com/en-lamr/guide/shortcuts/apd735880972/ios)
+
+自行构建启动器时，在 macOS 的源码目录运行 `python3 build.py`，由系统的 `shortcuts sign` 签名。
 
 ### 一键自动预约
 
@@ -69,15 +75,14 @@ Lite 优先解决临出门时的找车和上车前取码。需要挑选日期和
 
 同一份网页脚本可以装在其他支持用户脚本的浏览器里。iPad 和 Mac 可用 Safari 搭配 Userscripts，Android 可用 Firefox 搭配 Tampermonkey，Windows 和 Linux 可用支持 Tampermonkey 的桌面浏览器。[Userscripts 安装说明](https://github.com/quoid/userscripts#installation) · [Firefox Android 扩展](https://addons.mozilla.org/en-US/android/addon/tampermonkey/) · [Tampermonkey 浏览器支持](https://www.tampermonkey.net/faq.php?locale=en&q=Q406)
 
-安装网页脚本后，在同一个浏览器里打开启动链接，也可以把链接收藏为书签。项目目前主要在 iPhone 上验证，其他设备的登录跳转、定位和预约流程尚待实测。定位不可用时，可以手动选方向。[打开班车出码](https://wproc.pku.edu.cn/v2/site/index#marchkov=qr)
+安装网页脚本后，在同一个浏览器里打开启动链接，也可以把链接收藏为书签。项目目前主要在 iPhone 上验证，其他设备的登录跳转、定位和预约流程尚待实测。定位不可用时，可以手动选方向。[打开班车出码](https://wproc.pku.edu.cn/v2/site/index?marchkov=qr)
 
 ## 开发与许可
 
-在源码目录用 Python 3 打包。Safari 启动器由 macOS 的 `shortcuts sign` 签名。
+在源码目录用 Python 3 打包网页脚本。
 
 ```sh
 python3 build_safari.py
-python3 build.py
 ```
 
 项目代码采用 [MIT 许可](LICENSE)。二维码由本机的 [qrcode-generator 2.0.4](vendor/qrcode-generator-LICENSE.txt) 绘制。该库附有自己的 MIT 许可。

@@ -2,6 +2,7 @@ const HOME_PATH = "/v2/site/index";
 const LAUNCH_KEY = "marchkov-lite.safari.launch-key";
 const RESUME_KEY = "marchkov-lite.safari.resume";
 const RESUME_PARAM = "marchkov_resume";
+const BOOKMARK_PARAM = "marchkov";
 const RESUME_LIFETIME = 10 * 60 * 1000;
 const DIRECTIONS = [
     ["新燕园 → 燕园", "to-yanyuan"],
@@ -171,13 +172,16 @@ function saveContinuation(task) {
 }
 
 function resumeThroughLogin(id, task) {
-    const state = saveContinuation(task);
+    const currentUrl = new URL(window.location.href);
+    const fromBookmark = currentUrl.searchParams.get(BOOKMARK_PARAM) === "qr";
+    const state = saveContinuation({ ...task, fromBookmark });
     const home = new URL(HOME_PATH, WPROC_ORIGIN);
     const login = new URL("/api/login/main", WPROC_ORIGIN);
+    if (fromBookmark) home.searchParams.set(BOOKMARK_PARAM, "qr");
     if (state) home.searchParams.set(RESUME_PARAM, state);
     login.searchParams.set("redirect_url", home.href);
     if (!state) {
-        display(id, "Safari 无法保留当前操作。完成登录后，请从主屏幕重新打开班车快捷指令。", [
+        display(id, "Safari 无法保留当前操作。完成登录后，请从主屏幕重新打开班车出码入口。", [
             ["打开 IAAA 登录", () => window.location.assign(login.href)],
         ]);
         return;
@@ -306,20 +310,22 @@ function launch(task) {
     runTask(id, task).catch(() => display(id, "操作未完成。若刚提交了预约，请先到班车系统核对结果。"));
 }
 
-function launchFromAddress() {
-    const address = new URL(window.location.href);
+function launchFromAddress(address, allowBookmark) {
     const parameters = new URLSearchParams(address.hash.slice(1));
     const kind = parameters.get("marchkov");
-    if (kind === "qr" || kind === "setup") {
-        const key = parameters.get("key");
-        const automatic = Boolean(key && key === readStored("localStorage", LAUNCH_KEY));
-        takeContinuation(null);
+    const shortcut = kind === "qr" || kind === "setup";
+    if (!shortcut && !(allowBookmark && address.searchParams.get(BOOKMARK_PARAM) === "qr")) return false;
+    takeContinuation(null);
+    if (shortcut) {
+        const key = kind === "qr" ? parameters.get("key") : null;
         address.hash = "";
         history.replaceState(history.state, "", address);
-        launch({ kind, automatic });
-        return true;
+        launch({ kind, automatic: Boolean(key && key === readStored("localStorage", LAUNCH_KEY)) });
+    } else {
+        // Keep the public entry in the address bar when Safari saves it as a bookmark.
+        launch({ kind: "qr" });
     }
-    return false;
+    return true;
 }
 
 function parseContinuation(value) {
@@ -349,10 +355,11 @@ function takeContinuation(state) {
     return record?.expires > Date.now() ? record.task : null;
 }
 
-function handleEntry() {
+function handleEntry(allowBookmark = true) {
     const address = new URL(window.location.href);
     const state = address.searchParams.get(RESUME_PARAM);
-    if (state === null && launchFromAddress()) return;
+    if (state === null && launchFromAddress(address, allowBookmark)) return;
+    if (state === null && !allowBookmark) return;
     if (state === null && !readStored("sessionStorage", RESUME_KEY)) return;
     if (state !== null) {
         address.searchParams.delete(RESUME_PARAM);
@@ -364,12 +371,17 @@ function handleEntry() {
     Promise.resolve(withSafariLock("resume", () => {
         if (entryJob !== job) return;
         const task = takeContinuation(state);
-        if (task) launch(task);
+        if (!task) return;
+        if (task.fromBookmark && address.searchParams.get(BOOKMARK_PARAM) !== "qr") {
+            address.searchParams.set(BOOKMARK_PARAM, "qr");
+            history.replaceState(history.state, "", address);
+        }
+        launch(task);
     })).catch(() => { /* a blocked lock leaves the ordinary Safari page available */ });
 }
 
 if (window.top === window && window.location.origin === WPROC_ORIGIN && window.location.pathname === HOME_PATH) {
-    window.addEventListener("hashchange", handleEntry);
+    window.addEventListener("hashchange", () => handleEntry(false));
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) handleEntry();
     });
