@@ -3,6 +3,7 @@ const LAUNCH_KEY = "marchkov-lite.safari.launch-key";
 const RESUME_KEY = "marchkov-lite.safari.resume";
 const RESUME_PARAM = "marchkov_resume";
 const BOOKMARK_PARAM = "marchkov";
+const BOOKMARK_SETUP_STATE = "marchkovLiteBookmarkSetup";
 const RESUME_LIFETIME = 10 * 60 * 1000;
 const DIRECTIONS = [
     ["新燕园 → 燕园", "to-yanyuan"],
@@ -115,6 +116,28 @@ function display(id, message, options = [], image = null, heading = "Marchkov-Li
     panel.art.replaceChildren(...(image ? [image] : []));
 }
 
+function showBookmarkSetup(id) {
+    display(id, "现在用 Safari 的「共享」添加到主屏幕或加入书签。若看到「作为网页 App 打开」，请关闭它。保存后，点「完成设置」。", [
+        ["完成设置", () => {
+            const address = new URL(SAFARI_LAUNCH_URL);
+            address.hash = "";
+            address.searchParams.set(BOOKMARK_PARAM, "qr");
+            const state = { ...history.state };
+            delete state[BOOKMARK_SETUP_STATE];
+            history.replaceState(state, "", address);
+            panel.dialog.close();
+        }],
+    ], null, "添加自动预约书签");
+}
+
+function preparePrivateBookmark(id, privateUrl) {
+    const address = new URL(privateUrl);
+    const state = { ...history.state, [BOOKMARK_SETUP_STATE]: address.hash };
+    // Update the URL Safari will save without navigating to the booking entry.
+    history.replaceState(state, "", address);
+    showBookmarkSetup(id);
+}
+
 function createPrivateEntry(id) {
     let key;
     try {
@@ -132,11 +155,12 @@ function createPrivateEntry(id) {
     field.value = address;
     field.readOnly = true;
     field.setAttribute("aria-label", "专属启动地址");
-    display(id, "将此地址复制到 Safari 版快捷指令的 URL 动作。以后从该入口启动，找不到近班预约时会自动定位预约。", [
+    display(id, "从专属入口启动时，找不到临近预约就会自动定位预约。请把专属地址留在自己的设备上。", [
+        ["准备添加书签", () => preparePrivateBookmark(id, address)],
         ["复制地址", async () => {
             try {
                 await navigator.clipboard.writeText(address);
-                if (current(id)) panel.message.textContent = "地址已复制。请粘贴到快捷指令的 URL 动作。";
+                if (current(id)) panel.message.textContent = "专属地址已复制。";
             } catch {
                 field.focus();
                 field.select();
@@ -307,6 +331,10 @@ function launch(task) {
         ], null, "专属一键预约");
         return;
     }
+    if (task.kind === "bookmark-setup") {
+        showBookmarkSetup(id);
+        return;
+    }
     runTask(id, task).catch(() => display(id, "操作未完成。若刚提交了预约，请先到班车系统核对结果。"));
 }
 
@@ -315,6 +343,10 @@ function launchFromAddress(address, allowBookmark) {
     const kind = parameters.get("marchkov");
     const shortcut = kind === "qr" || kind === "setup";
     if (!shortcut && !(allowBookmark && address.searchParams.get(BOOKMARK_PARAM) === "qr")) return false;
+    if (kind === "qr" && history.state?.[BOOKMARK_SETUP_STATE] === address.hash) {
+        launch({ kind: "bookmark-setup" });
+        return true;
+    }
     takeContinuation(null);
     if (shortcut) {
         const key = kind === "qr" ? parameters.get("key") : null;

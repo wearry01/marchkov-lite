@@ -9,7 +9,7 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具。在 Saf
 准备好能使用北大班车服务的校内账号和 iPhone。主屏幕书签会在默认浏览器中打开，请将 Safari 设为默认浏览器。[Apple 默认浏览器说明](https://support.apple.com/guide/iphone/change-the-default-apps-iphc57feab64/27/ios/27)
 
 1. 安装 [Userscripts](https://apps.apple.com/cn/app/userscripts/id1463298887)，打开一次 App。在 Safari 中启用扩展并授权它访问 `wproc.pku.edu.cn`。[Userscripts 安装说明](https://github.com/quoid/userscripts#ios-ipados)
-2. 在 iPhone 上使用 Safari 打开[网页脚本 0.7.2](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.7.2/Marchkov-Lite-Safari-0.7.2.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
+2. 在 iPhone 上使用 Safari 打开[网页脚本 0.7.3](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.7.3/Marchkov-Lite-Safari-0.7.3.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
 3. 在 Safari 打开[班车出码页](https://wproc.pku.edu.cn/v2/site/index?marchkov=qr)。如果出现 IAAA，先完成登录，等页面跳回班车页。关掉出码面板后，点「共享 → 添加到主屏幕」。如果看到「作为网页 App 打开」开关，请关闭它，再点「添加」。这样主屏幕图标会在 Safari 中打开，沿用 Userscripts 和原来的登录会话。[Apple 书签指南](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios) · [WebKit 主屏幕书签说明](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/#every-site-can-be-a-web-app-on-ios-and-ipados)
 
 升级时，在 Userscripts 中用新版替换旧脚本。
@@ -31,17 +31,20 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具。在 Saf
 
 如果前后 10 分钟内有满座或已到发车时间的同方向班次，脚本会先尝试获取班车系统签发的临时码。否则会从当天起查到未来第 7 天，优先使用相同日期的已有同向预约，或找到最早一班有余座、尚未发车的车。确认预约后可直接显示该班二维码。
 
+### 一键自动预约
+
+1. 用 Safari 打开[自动预约设置页](https://wproc.pku.edu.cn/v2/site/index#marchkov=setup)，点「生成专属启动地址」，再点「准备添加书签」。
+2. 用 Safari 的「共享」菜单选择「添加到主屏幕」或「添加书签」。如果看到「作为网页 App 打开」，请关闭它。保存后，回到页面点「完成设置」。
+
+以后打开这个专属书签，有临近预约就出码，找不到时会自动定位找车，必要时预约并出码。专属地址用于授权自动预约，请留在自己的设备上。
+
 ## 进阶
 
 ### 快捷指令启动器（可选）
 
-想绑定自动预约、操作按钮、Siri 或轻点背面时，可以导入[已签名的 Safari 启动器](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.7.2/Marchkov-Lite-Safari-0.7.2.shortcut)。也可以打开它的编辑页，从「详细信息」中添加到主屏幕。已经安装或绑定过的 Safari 启动器可直接使用。[Apple 快捷指令主屏幕设置指南](https://support.apple.com/en-lamr/guide/shortcuts/apd735880972/ios)
+想用操作按钮、Siri 或轻点背面时，可以导入[已签名的 Safari 启动器](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.7.3/Marchkov-Lite-Safari-0.7.3.shortcut)。要让快捷指令也能自动预约，在班车页的自动预约设置里点「复制地址」，将专属地址粘贴到启动器的「URL」动作。也可以打开启动器的编辑页，从「详细信息」中添加到主屏幕。已经安装或绑定过的 Safari 启动器可直接使用。[Apple 快捷指令主屏幕设置指南](https://support.apple.com/en-lamr/guide/shortcuts/apd735880972/ios)
 
 自行构建启动器时，在 macOS 的源码目录运行 `python3 build.py`，由系统的 `shortcuts sign` 签名。
-
-### 一键自动预约
-
-在班车页点「设置一键预约」，复制专属启动地址，粘贴到 Safari 启动快捷指令的「URL」动作中。这一步只做一次。以后从这个入口启动，没有临近预约时会自动定位找车，必要时预约并出码。请把专属地址留在自己的设备上，它用于授权该入口自动预约。[打开设置页](https://wproc.pku.edu.cn/v2/site/index#marchkov=setup)
 
 ### 操作按钮、Magic Button 和 Siri
 
