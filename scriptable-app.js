@@ -106,7 +106,7 @@ async function loginPageState(view) {
 }
 
 class CampusSession {
-    async openLoginPage() {
+    async openLoginPage(confirmPresentation) {
         // Use the same view for the official sign-in and its return to WProc.
         const view = new WebView();
         await webStep("wproc_login_load", () => view.loadURL(WPROC_LOGIN));
@@ -115,6 +115,9 @@ class CampusSession {
             throw new WebStepError("wproc_auth_landing");
         }
         if (origin !== WPROC_ORIGIN || !onHomePage) {
+            if (confirmPresentation && !await confirmPresentation()) {
+                return false;
+            }
             try {
                 await view.present();
             } catch {
@@ -129,15 +132,19 @@ class CampusSession {
             throw new WebStepError("wproc_auth_landing");
         }
         this.view = view;
+        return true;
     }
 
     async signIn() {
         this.view = null;
-        let message = "班车登录会话已失效。";
-        let action = "打开 IAAA 登录";
-        while (await confirmSignIn(message, action)) {
+        // The official flow can regain the WProc session from an existing IAAA sign-in.
+        let confirmPresentation = () => confirmSignIn("班车登录会话已失效。", "打开 IAAA 登录");
+        for (;;) {
+            let message;
             try {
-                await this.openLoginPage();
+                if (!await this.openLoginPage(confirmPresentation)) {
+                    return false;
+                }
                 const status = await this.evaluate("session", null);
                 if (status.ready === "yes") {
                     return true;
@@ -147,9 +154,11 @@ class CampusSession {
                 message = explainWebError(error);
             }
             this.view = null;
-            action = "重新打开 IAAA 登录";
+            if (!await confirmSignIn(message, "重新打开 IAAA 登录")) {
+                return false;
+            }
+            confirmPresentation = null;
         }
-        return false;
     }
 
     async run(operation, input = null) {
