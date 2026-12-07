@@ -9,10 +9,10 @@ Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具。从同�
 准备好能使用北大班车服务的校内账号和 iPhone。主屏幕书签会在默认浏览器中打开，请将 Safari 设为默认浏览器。[Apple 默认浏览器说明](https://support.apple.com/guide/iphone/change-the-default-apps-iphc57feab64/27/ios/27)
 
 1. 安装 [Userscripts](https://apps.apple.com/cn/app/userscripts/id1463298887)，打开一次 App。在 Safari 中启用扩展并授权它访问 `wproc.pku.edu.cn`。[Userscripts 安装说明](https://github.com/quoid/userscripts#ios-ipados)
-2. 在 iPhone 上使用 Safari 打开[网页脚本 0.8.0](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.8.0/Marchkov-Lite-Safari-0.8.0.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
+2. 在 iPhone 上使用 Safari 打开[网页脚本 0.8.1](https://raw.githubusercontent.com/wearry01/marchkov-lite/main/downloads/v0.8.1/Marchkov-Lite-Safari-0.8.1.user.js)，点 Userscripts 扩展图标，按提示安装。也可以把下载的 `.user.js` 文件存入 Userscripts 的脚本目录。
 3. 在 Safari 打开[入口设置页](https://wproc.pku.edu.cn/v2/site/index#marchkov=setup)，点「准备添加书签」。再用 Safari 的「共享」菜单保存为书签或添加到主屏幕。若看到「作为网页 App 打开」，请关闭它。保存后，回到页面点「完成设置」。[Apple 书签指南](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios)
 
-升级时用新版替换 Userscripts 里的旧脚本。已绑定的专属入口可以直接使用。旧的普通出码书签会打开一次设置页。
+升级时用新版替换 Userscripts 里的旧脚本。已绑定的专属书签可直接使用。旧的普通出码书签会打开一次设置页。用快捷指令从锁屏启动时，建议在入口设置页重新复制专属地址，更新原快捷指令的「URL」动作。
 
 ## 用法
 
@@ -65,6 +65,10 @@ Lite 优先解决临出门时的找车和上车前取码。需要挑选日期和
 同一份网页脚本可以装在其他支持用户脚本的浏览器里。iPad 和 Mac 可用 Safari 搭配 Userscripts，Android 可用 Firefox 搭配 Tampermonkey，Windows 和 Linux 可用支持 Tampermonkey 的桌面浏览器。[Userscripts 安装说明](https://github.com/quoid/userscripts#installation) · [Firefox Android 扩展](https://addons.mozilla.org/en-US/android/addon/tampermonkey/) · [Tampermonkey 浏览器支持](https://www.tampermonkey.net/faq.php?locale=en&q=Q406)
 
 安装网页脚本后，在同一个浏览器里打开设置页，把生成的专属入口保存为书签。项目目前主要在 iPhone 上验证，其他设备的登录跳转、定位和预约流程尚待实测。[打开入口设置](https://wproc.pku.edu.cn/v2/site/index#marchkov=setup)
+
+### Q7. 从锁屏打开班车页后，没有弹出 Marchkov-Lite 怎么办？
+
+解锁后在 Safari 刷新一次当前页面。如果刷新后出现弹窗，Safari 首次打开页面时可能没加载 Userscripts。先升级脚本并按上面的步骤更新快捷指令地址。如果从主屏幕书签打开也一直没有弹窗，请检查 Userscripts 已启用，并允许在 `wproc.pku.edu.cn` 上运行。[Userscripts 的同类问题反馈](https://github.com/quoid/userscripts/issues/804)
 
 ## 开发与许可
 

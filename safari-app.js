@@ -12,6 +12,7 @@ const DIRECTIONS = [
 
 let panel;
 let job = 0;
+let checkTabContinuation = true;
 
 function readStored(storage, key) {
     try {
@@ -152,14 +153,18 @@ function createPrivateEntry(id) {
     return `${SAFARI_LAUNCH_URL}&key=${key}`;
 }
 
-async function copyPrivateEntry(id, address) {
+async function copyPrivateEntry(id, privateUrl) {
+    const address = new URL(privateUrl);
+    // A query change loads a document even when Safari reuses the current tab.
+    // The pairing key stays in the fragment and is never sent with that request.
+    address.searchParams.set(BOOKMARK_PARAM, "qr");
     try {
-        await navigator.clipboard.writeText(address);
+        await navigator.clipboard.writeText(address.href);
         if (current(id)) panel.message.textContent = "专属地址已复制。";
     } catch {
         if (!current(id)) return;
         const field = document.createElement("input");
-        field.value = address;
+        field.value = address.href;
         field.readOnly = true;
         field.setAttribute("aria-label", "专属启动地址");
         panel.art.replaceChildren(field);
@@ -319,9 +324,10 @@ async function runTask(id, task) {
     finish(id, task, result);
 }
 
-function launch(task) {
+function launch(task, onOpen) {
     panel ??= createPanel();
     if (!panel.dialog.open) panel.dialog.showModal();
+    onOpen?.();
     const id = ++job;
     display(id, task.kind === "locate" ? "正在定位…" : "正在查询班车…");
     if (task.kind === "setup") {
@@ -335,23 +341,24 @@ function launch(task) {
     runTask(id, task).catch(() => display(id, "操作未完成。若刚提交了预约，请先到班车系统核对结果。"));
 }
 
-function launchFromAddress(address, allowBookmark) {
+function launchFromAddress(address) {
     const parameters = new URLSearchParams(address.hash.slice(1));
-    const kind = parameters.get("marchkov");
+    const kind = parameters.get(BOOKMARK_PARAM);
     const entryHash = kind === "qr" || kind === "setup";
-    const oldBookmark = allowBookmark && address.searchParams.get(BOOKMARK_PARAM) === "qr";
-    if (!entryHash && !oldBookmark) return false;
+    const entryQuery = address.searchParams.get(BOOKMARK_PARAM) === "qr";
+    if (!entryHash && !entryQuery) return false;
     if (kind === "qr" && history.state?.[BOOKMARK_SETUP_STATE] === address.hash) {
-        launch({ kind: "bookmark-setup" });
+        if (!panel?.dialog.open) launch({ kind: "bookmark-setup" });
         return true;
     }
-    takeContinuation(null);
     const key = kind === "qr" ? parameters.get("key") : null;
-    if (entryHash) address.hash = "";
-    if (oldBookmark) address.searchParams.delete(BOOKMARK_PARAM);
-    history.replaceState(history.state, "", address);
     const authorized = key && key === readStored("localStorage", LAUNCH_KEY);
-    launch(authorized ? { kind: "qr", automatic: true } : { kind: "setup" });
+    launch(authorized ? { kind: "qr", automatic: true } : { kind: "setup" }, () => {
+        if (entryHash) address.hash = "";
+        if (entryQuery) address.searchParams.delete(BOOKMARK_PARAM);
+        history.replaceState(history.state, "", address);
+        takeContinuation(null);
+    });
     return true;
 }
 
@@ -382,21 +389,30 @@ function takeContinuation(state) {
     return record?.expires > Date.now() ? record.task : null;
 }
 
-function handleEntry(allowBookmark = true) {
+function pageIsReady() {
+    return document.body && document.visibilityState !== "hidden";
+}
+
+function handleEntry() {
+    if (!pageIsReady()) return;
     const address = new URL(window.location.href);
+    if (address.origin !== WPROC_ORIGIN || address.pathname !== HOME_PATH) return;
     const state = address.searchParams.get(RESUME_PARAM);
-    if (state === null && launchFromAddress(address, allowBookmark)) return;
-    if (state === null && !allowBookmark) return;
-    if (state === null && !readStored("sessionStorage", RESUME_KEY)) return;
-    if (state !== null) {
-        address.searchParams.delete(RESUME_PARAM);
-        const kind = new URLSearchParams(address.hash.slice(1)).get("marchkov");
-        if (kind === "qr" || kind === "setup") address.hash = "";
-        history.replaceState(history.state, "", address);
+    if (state === null && (launchFromAddress(address)
+        || !checkTabContinuation || !readStored("sessionStorage", RESUME_KEY))) {
+        checkTabContinuation = false;
+        return;
     }
     const entryJob = job;
     Promise.resolve(withSafariLock("resume", () => {
-        if (entryJob !== job) return;
+        if (entryJob !== job || !pageIsReady() || address.href !== window.location.href) return;
+        checkTabContinuation = false;
+        if (state !== null) {
+            address.searchParams.delete(RESUME_PARAM);
+            const kind = new URLSearchParams(address.hash.slice(1)).get(BOOKMARK_PARAM);
+            if (kind === "qr" || kind === "setup") address.hash = "";
+            history.replaceState(history.state, "", address);
+        }
         const task = takeContinuation(state);
         if (!task) return;
         const canContinue = task.automatic || task.kind === "book-code" || (task.kind === "plan" && task.confirmed);
@@ -405,9 +421,13 @@ function handleEntry(allowBookmark = true) {
 }
 
 if (window.top === window && window.location.origin === WPROC_ORIGIN && window.location.pathname === HOME_PATH) {
-    window.addEventListener("hashchange", () => handleEntry(false));
+    window.addEventListener("hashchange", handleEntry);
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted) handleEntry();
+        if (event.persisted) checkTabContinuation = true;
+        handleEntry();
     });
+    window.addEventListener("focus", handleEntry);
+    document.addEventListener("visibilitychange", handleEntry);
+    if (!document.body) document.addEventListener("DOMContentLoaded", handleEntry, { once: true });
     handleEntry();
 }
