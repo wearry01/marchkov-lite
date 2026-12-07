@@ -13,8 +13,9 @@ from uuid import NAMESPACE_OID, uuid5
 ROOT = Path(__file__).resolve().parent
 SHORTCUT_NAME = "Marchkov-Lite-0.4.1"
 RIDE_CODE_NAME = "Marchkov-Lite-乘车码-0.4.1"
-HOME_LAUNCHER_NAME = "Marchkov-Lite-出码-0.6.2"
-SCRIPTABLE_NAME = "Marchkov-Lite-0.6.2"
+VERSION = "0.6.3"
+HOME_LAUNCHER_NAME = f"Marchkov-Lite-出码-{VERSION}"
+SCRIPTABLE_NAME = f"Marchkov-Lite-{VERSION}"
 DAY_CHOICES = ["今天", "明天", "后天", "3 天后", "4 天后", "5 天后", "6 天后"]
 
 

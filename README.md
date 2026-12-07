@@ -1,22 +1,26 @@
 # Marchkov-Lite
 
-适用于 iPhone 的非官方北大通勤班车工具，支持主屏幕一键打开最近一班已预约班车的乘车码，也可以按当前位置预约最近一班车。
+适用于 iPhone 的非官方北大通勤班车工具。主屏幕快捷指令可打开乘车码，也可按当前位置预约最近一班车并出码。
 
 ## 安装
 
-1. 在 iPhone 安装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)，然后[下载 0.6.2 脚本](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.2/Marchkov-Lite-0.6.2.scriptable)。在「文件」里将它分享给 Scriptable 并添加，保留脚本名 `Marchkov-Lite-0.6.2`。
-2. 在 Scriptable 中运行脚本。若提示登录，点「打开班车登录」。在北大统一身份认证页按提示操作，等页面跳回班车系统后，再关闭内置网页。
-3. 如需主屏幕一键出码，[下载并导入已签名的快捷指令](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.2/Marchkov-Lite-QR-0.6.2.shortcut)。在「快捷指令」中打开导入的 `Marchkov-Lite-出码-0.6.2`，选择「添加到主屏幕」。
+1. 在 iPhone 安装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)，然后[下载 0.6.3 脚本](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.3/Marchkov-Lite-0.6.3.scriptable)。在「文件」里将它分享给 Scriptable 并添加，保留脚本名 `Marchkov-Lite-0.6.3`。
+2. 在 Scriptable 中运行脚本，点「门户登陆」。在北大统一身份认证页按提示操作，等页面跳回班车系统后再关闭内置网页。
+3. [下载并导入已签名的快捷指令](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.3/Marchkov-Lite-QR-0.6.3.shortcut)。在「快捷指令」中打开导入的 `Marchkov-Lite-出码-0.6.3`，选择「添加到主屏幕」。从 0.6.2 升级时请同时导入这两个文件。
 
-若导入格式未被识别，可把[备用 JavaScript 文件](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.2/Marchkov-Lite-0.6.2.js)存进 iCloud Drive 的 Scriptable 文件夹，在 Scriptable 中运行同名脚本。
+若导入格式未被识别，可把[备用 JavaScript 文件](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.3/Marchkov-Lite-0.6.3.js)存进 iCloud Drive 的 Scriptable 文件夹，在 Scriptable 中运行同名脚本。
 
 ## 一键出码
 
-每次运行都会重新查询当前账号的预约，并选择与当前时间最接近的一班。已发车的预约在发车后 30 分钟内仍会参与比较，因此 13:00 发车后的一小段时间仍可能显示该班次的码。时间距离相同时优先选尚未发车的班次。乘车码由班车系统提供。
+快捷指令先查当前时间前后 10 分钟内的已有预约。若有，就显示时间最接近的一班的乘车码，时间距离相同时优先选尚未发车的班次。
+
+没有临近预约时，快捷指令按定位找同方向的班车。当前时间前后 10 分钟内若有满座或已到发车时间的同方向班次，会优先尝试获取最近一班的「临时乘车码」。其余情况下，已有同向预约时可直接取码，否则提交一次预约，成功后显示该班次的乘车码。临时码以班车系统实际签发为准。
+
+Scriptable 菜单的「最近一班乘车码」只查询已有预约。已发车班次最多回看 10 分钟，未来预约仍参与比较。
 
 ## 连接失败时
 
-0.6.2 使用班车系统自己的官方登录入口 `/api/login/main`。服务器会引导北大 IAAA 在同一内置网页完成登录并返回班车系统。可以先用「最近一班乘车码」验证连接。出现没有预约的提示也表示预约列表查询已经通了。
+「门户登陆」打开班车系统的官方登录入口。会话失效时，从 Scriptable 菜单重新登录后再运行原操作。可以用「最近一班乘车码」验证连接，出现没有预约的提示也表示预约列表可读取。
 
 如果仍有问题，只需反馈结果的「状态」一行。`wproc_load` 指班车首页加载失败，`wproc_login_load` 指官方登录入口加载失败，`wproc_auth_pending` 指关闭内置网页时仍在认证页，`wproc_auth_landing` 指落到了意外的站点。`web_eval` 和 `web_result` 指页面脚本通讯或返回值异常。
 
@@ -30,7 +34,7 @@
 
 脚本按北京时间从当天往后找最早一班有余座、尚未发车的同方向班车，查询范围为当天及之后七天。若预计日期已有同向、尚未发车的预约，会显示该记录。点选定位预约后提交至多一次，班车能否预约以 WProc 的返回为准。若结果待确认，请在北大班车系统查看「我的预约」。
 
-精确坐标只用于 Scriptable 内的边界判断。代码仅在点击定位预约时请求位置，查询班次和提交预约使用日期、编号等业务参数。
+定位预约及快捷指令找车时会请求位置。精确坐标只用于 Scriptable 内的边界判断，查询和预约使用日期、编号等业务参数。
 
 校区边界取自 OpenStreetMap 的新燕园校区面。© OpenStreetMap contributors，数据许可为 ODbL。[校区边界](https://www.openstreetmap.org/way/217111712) · [许可与署名](https://www.openstreetmap.org/copyright)
 
@@ -39,7 +43,7 @@
 在源码目录下用 Python 3 打包 Scriptable，使用 macOS 的 `shortcuts sign` 签名出码启动器。
 
 ```sh
-python3 build_scriptable.py --javascript-output Marchkov-Lite-0.6.2.js
+python3 build_scriptable.py --javascript-output Marchkov-Lite-0.6.3.js
 python3 build.py --home-launcher
 ```
 

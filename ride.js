@@ -1,3 +1,5 @@
+const RIDE_WINDOW_MS = 10 * 60 * 1000;
+
 function activeTrip(reservation) {
     const id = nonnegativeInteger(reservation?.id);
     const period = nonnegativeInteger(reservation?.hall_appointment_data_id)
@@ -17,7 +19,8 @@ function activeTrip(reservation) {
         return null;
     }
     const name = cleanText(reservation?.resource_name) || "路线名称未知";
-    return { id, period, departure, name, title: `${date} ${time} ${name}` };
+    const resource = nonnegativeInteger(reservation.resource_id);
+    return { id, period, resource, departure, name, title: `${date} ${time} ${name}` };
 }
 
 async function activeTrips() {
@@ -40,31 +43,48 @@ async function activeTrips() {
     return { trips };
 }
 
-async function showNextRideCode() {
+function compareRideTimes(a, b, now) {
+    return Math.abs(a.departure - now) - Math.abs(b.departure - now) || b.departure - a.departure;
+}
+
+async function showNextRideCode(nearbyOnly = false) {
     const { message, trips } = await activeTrips();
     if (message) {
         return { ready: "no", message };
     }
     const now = Date.now();
-    const afterDepartureWindow = 30 * 60 * 1000;
-    const nearest = trips.filter(({ departure }) => departure >= now - afterDepartureWindow)
-        .sort((a, b) => Math.abs(a.departure - now) - Math.abs(b.departure - now) || b.departure - a.departure)[0];
+    const latest = nearbyOnly ? now + RIDE_WINDOW_MS : Infinity;
+    const nearest = trips.filter(({ departure }) => departure >= now - RIDE_WINDOW_MS && departure <= latest)
+        .sort((a, b) => compareRideTimes(a, b, now))[0];
     if (!nearest) {
-        return { ready: "no", message: "当前没有临近或尚未发车的班车预约。" };
+        return { ready: "no", reason: "no_reservation", message: "当前没有临近或尚未发车的班车预约。" };
     }
-    const result = await requestWproc("get-sign-qrcode", {
-        type: "0", id: String(nearest.id), hall_appointment_data_id: String(nearest.period),
-    });
+    return reservedRideCode(nearest);
+}
+
+function reservedRideCode({ id, period, title }) {
+    return requestRideCode({
+        type: "0", id: String(id), hall_appointment_data_id: String(period),
+    }, title);
+}
+
+function temporaryRideCode({ resource, date, time, title }) {
+    return requestRideCode({
+        type: "1", resource_id: String(resource), text: `${date} ${time}`,
+    }, title, true);
+}
+
+async function requestRideCode(params, title, temporary = false) {
+    const result = await requestWproc("get-sign-qrcode", params);
     const error = queryError(result);
     if (error) {
         const reason = cleanText(result.data?.m).slice(0, 160);
-        return { ready: "no", message: [nearest.title, error, reason].filter(Boolean).join("\n") };
+        return { ready: "no", message: [title, error, reason].filter(Boolean).join("\n") };
     }
     const code = result.data.d?.code;
     if (typeof code !== "string" || !code.trim()) {
-        return { ready: "no", message: `${nearest.title}\nWProc 未返回有效的乘车码。\n状态 no_ride_code` };
+        return { ready: "no", message: `${title}\nWProc 未返回有效的乘车码。\n状态 no_ride_code` };
     }
     // Preserve the exact service payload for the native QR encoder.
-    const title = nearest.title.replace(/[/:\\]/g, "-");
-    return { ready: "yes", code, title };
+    return { ready: "yes", code, title: title.replace(/[/:\\]/g, "-"), temporary };
 }

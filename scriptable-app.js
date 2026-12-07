@@ -2,10 +2,10 @@ const WPROC_ORIGIN = "https://wproc.pku.edu.cn";
 const WPROC_PAGE = WPROC_ORIGIN + "/v2/site/index";
 const IAAA_ORIGIN = "https://iaaa.pku.edu.cn";
 const WPROC_LOGIN = WPROC_ORIGIN + "/api/login/main?redirect_url=" + encodeURIComponent(WPROC_PAGE);
-const LOGIN_INSTRUCTIONS = "在北大统一身份认证页按提示登录。等页面跳回班车系统后，再关闭内置网页。";
 const MENU = [
     { title: "最近一班乘车码", value: "qr" },
     { title: "定位预约最近一班", detail: "按当前位置选方向并提交一次", value: "nearest" },
+    { title: "门户登陆", detail: "完成北大统一身份认证，跳回班车系统后关闭网页", value: "login" },
 ];
 
 async function notify(message, title = "Marchkov-Lite") {
@@ -14,15 +14,6 @@ async function notify(message, title = "Marchkov-Lite") {
     alert.message = message;
     alert.addAction("好");
     await alert.presentAlert();
-}
-
-async function confirm(title, message, action) {
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = message;
-    alert.addAction(action);
-    alert.addCancelAction("返回");
-    return (await alert.presentAlert()) === 0;
 }
 
 async function mainMenu() {
@@ -107,11 +98,7 @@ async function loginPageState(view) {
 }
 
 class CampusSession {
-    async signIn(reason) {
-        const instructions = reason ? `${explainWebError(reason)}\n\n${LOGIN_INSTRUCTIONS}` : LOGIN_INSTRUCTIONS;
-        if (!await confirm("登录北大班车", instructions, "打开班车登录")) {
-            return false;
-        }
+    async signIn() {
         // Use the same view for the official sign-in and its return to WProc.
         const view = new WebView();
         await webStep("wproc_login_load", () => view.loadURL(WPROC_LOGIN));
@@ -134,36 +121,23 @@ class CampusSession {
             throw new WebStepError("wproc_auth_landing");
         }
         this.view = view;
-        return true;
+        return this.run("session");
     }
 
     async run(operation, input = null, { readOnly = true } = {}) {
-        let attemptedLogin = false;
         try {
             if (!this.view) {
                 const view = new WebView();
-                try {
-                    await webStep("wproc_load", () => view.loadURL(WPROC_PAGE));
-                    this.view = view;
-                } catch (error) {
-                    if (!readOnly) {
-                        throw error;
-                    }
-                    if (!await this.signIn(error)) {
-                        return null;
-                    }
-                    attemptedLogin = true;
-                }
+                await webStep("wproc_load", () => view.loadURL(WPROC_PAGE));
+                this.view = view;
             }
-            let result = await this.evaluate(operation, input);
-            if (readOnly && !attemptedLogin && needsLogin(result)) {
-                if (!await this.signIn()) {
-                    return null;
-                }
-                result = await this.evaluate(operation, input);
-            }
-            if (readOnly && needsLogin(result)) {
-                return { ready: "no", message: `班车系统仍未识别本次登录。请等认证页跳回班车系统后再关闭网页。\n${result.message}` };
+            const result = await this.evaluate(operation, input);
+            if (needsLogin(result)) {
+                this.view = null;
+                const instruction = operation === "session"
+                    ? "请等认证页跳回班车系统后再关闭网页。"
+                    : "请在 Scriptable 中打开「门户登陆」后重试。";
+                return { ...result, message: `${instruction}\n${result.message}` };
             }
             return result;
         } catch (error) {
@@ -188,7 +162,7 @@ class CampusSession {
         };
         // A callback action should return undefined to WebKit, not a Promise.
         const source = `(() => {\n${CAMPUS_SCRIPT}\n${invocation}.then((value) => completion(JSON.stringify(value)), () => completion(JSON.stringify(${JSON.stringify(rejected)})));\n})();`;
-        const timeout = operation === "nearest" ? 50000 : 15000;
+        const timeout = operation === "nearest" ? 60000 : operation === "book" ? 20000 : 15000;
         const json = await webStep("web_eval", () => this.view.evaluateJavaScript(source, true), timeout);
         try {
             const result = typeof json === "string" ? JSON.parse(json) : null;
@@ -202,15 +176,20 @@ class CampusSession {
     }
 }
 
-async function showCode(session) {
-    const result = await session.run("qr");
-    if (!result) {
-        return;
-    }
-    if (result.ready === "yes") {
+async function presentResult(result, title) {
+    if (result.ready === "yes" && result.code) {
         await QuickLook.present(drawBoardingCode(result), true);
     } else {
-        await notify(result.message, "乘车码");
+        await notify(result.message, title);
+    }
+}
+
+async function showCode(session, autoBook = false) {
+    const result = await session.run("qr", autoBook);
+    if (autoBook && result.reason === "no_reservation") {
+        await bookNearest(session, true);
+    } else {
+        await presentResult(result, "乘车码");
     }
 }
 
@@ -233,27 +212,25 @@ async function chooseBookingDirection() {
     return ["to-yanyuan", "to-xinyanyuan"][await alert.presentAlert()] ?? null;
 }
 
-async function bookNearest(session) {
+async function bookNearest(session, withCode = false) {
     const direction = await chooseBookingDirection();
     if (!direction) {
         return;
     }
-    const plan = await session.run("nearest", direction);
-    if (!plan) {
+    const plan = await session.run("nearest", { direction, withCode });
+    if (plan.ready !== "yes" || plan.code) {
+        await presentResult(plan, "定位预约");
         return;
     }
-    if (plan.ready !== "yes") {
-        await notify(plan.message, "定位预约");
-        return;
-    }
-    const result = await session.run("book", plan.token, { readOnly: false });
-    await notify(result.message, plan.summary);
+    const { token, name } = plan;
+    const result = await session.run("book", { token, name, withCode }, { readOnly: false });
+    await presentResult(result, plan.summary);
 }
 
 async function main() {
     const session = new CampusSession();
     if (args.queryParameters?.mode === "qr") {
-        await showCode(session);
+        await showCode(session, true);
         return;
     }
     for (;;) {
@@ -266,6 +243,8 @@ async function main() {
                 await showCode(session);
             } else if (selected === "nearest") {
                 await bookNearest(session);
+            } else if (selected === "login") {
+                await presentResult(await session.signIn(), "门户登陆");
             }
         } catch (error) {
             await notify(explainWebError(error));

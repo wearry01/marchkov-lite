@@ -3,12 +3,16 @@ async function runCampusOperation(operation, input) {
         return { ready: "no", message: "当前内置网页尚未进入班车系统。\n状态 wrong_origin" };
     }
     switch (operation) {
+        case "session": {
+            const error = queryError(await requestActiveReservations());
+            return error ? { ready: "no", message: error } : { ready: "yes", message: "北大班车登录成功。" };
+        }
         case "qr":
-            return showNextRideCode();
+            return showNextRideCode(input);
         case "nearest":
-            return planNearestBooking(input);
+            return planNearestBooking(input.direction, input.withCode);
         case "book":
-            return { ready: "yes", message: await submitBooking(input) };
+            return input.withCode ? bookAndShowCode(input.token, input.name) : submitBookingResult(input.token);
         default:
             return { ready: "no", message: "快捷入口不可用。" };
     }

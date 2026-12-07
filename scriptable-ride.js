@@ -1,4 +1,4 @@
-function drawBoardingCode({ code, title }) {
+function drawBoardingCode({ code, title, temporary }) {
     qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
     const qr = qrcode(0, "M");
     qr.addData(code, "Byte");
@@ -28,7 +28,7 @@ function drawBoardingCode({ code, title }) {
     image.setTextColor(Color.black());
     image.setTextAlignedCenter();
     image.setFont(Font.boldSystemFont(38));
-    image.drawTextInRect("班车乘车码", new Rect(24, 24, width - 48, 48));
+    image.drawTextInRect(temporary ? "临时乘车码" : "班车乘车码", new Rect(24, 24, width - 48, 48));
     const label = title.replace(/^(\d{4}-\d{2}-\d{2} \d{2})-(\d{2}) /, "$1:$2 ");
     image.setFont(Font.systemFont(25));
     image.drawTextInRect(label, new Rect(32, 80, width - 64, 65));

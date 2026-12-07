@@ -62,26 +62,44 @@ function unpackBooking(token) {
 }
 
 async function submitBooking(token) {
+    return (await submitBookingResult(token)).message;
+}
+
+async function submitBookingResult(token) {
     if (window.location.origin !== WPROC_ORIGIN) {
-        return WRONG_ORIGIN;
+        return { ready: "no", message: WRONG_ORIGIN };
     }
     const trip = unpackBooking(token);
     if (!trip) {
-        return "班次选择已失效。请重新查询。\n状态 invalid_selection";
+        return { ready: "no", message: "班次选择已失效。请重新查询。\n状态 invalid_selection" };
     }
     const body = new URLSearchParams({
         resource_id: String(trip.resource),
         data: JSON.stringify([{ date: trip.date, period: trip.period, sub_resource_id: 0 }]),
     });
     const result = await requestWproc("launch", undefined, body);
-    return mutationResult(result, "预约", `${trip.date} ${trip.time}（北京时间）\n可在「我的预约」查看。`);
+    const message = mutationResult(result, "预约", `${trip.date} ${trip.time}（北京时间）\n可在「我的预约」查看。`);
+    if (mutationSucceeded(result)) {
+        const id = nonnegativeInteger(result.data?.d?.id);
+        const period = nonnegativeInteger(result.data?.d?.hall_appointment_data_id);
+        return { ready: "yes", message, trip, id, period };
+    }
+    const code = businessCode(result.data);
+    const unavailable = !result.error && /^-?[0-9]{1,12}$/.test(code) && code !== "10042"
+        && /约满|名额已满|无余座|已发车/.test(cleanText(result.data?.m));
+    return { ready: "no", message, trip, unavailable };
+}
+
+function mutationSucceeded({ data, error }) {
+    const code = businessCode(data);
+    return !error && (code === "0" || (code === "" && cleanText(data?.m) === "操作成功"));
 }
 
 function mutationResult(result, operation, detail = "") {
     const { data, error, httpStatus } = result;
     const code = businessCode(data);
     const message = cleanText(data?.m);
-    if (!error && (code === "0" || (code === "" && message === "操作成功"))) {
+    if (mutationSucceeded(result)) {
         return [`${operation}成功。`, detail].filter(Boolean).join("\n");
     }
     if (code === "10042") {
