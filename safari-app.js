@@ -121,7 +121,6 @@ function showBookmarkSetup(id) {
         ["完成设置", () => {
             const address = new URL(SAFARI_LAUNCH_URL);
             address.hash = "";
-            address.searchParams.set(BOOKMARK_PARAM, "qr");
             const state = { ...history.state };
             delete state[BOOKMARK_SETUP_STATE];
             history.replaceState(state, "", address);
@@ -147,27 +146,40 @@ function createPrivateEntry(id) {
             localStorage.setItem(LAUNCH_KEY, key);
         }
     } catch {
-        display(id, "Safari 无法保存专属启动地址。你仍可以在页面上确认预约。");
-        return;
+        display(id, "Safari 无法保存专属启动地址。请在普通 Safari 标签页打开设置。");
+        return null;
     }
-    const address = `${SAFARI_LAUNCH_URL}&key=${key}`;
-    const field = document.createElement("input");
-    field.value = address;
-    field.readOnly = true;
-    field.setAttribute("aria-label", "专属启动地址");
-    display(id, "从专属入口启动时，找不到临近预约就会自动定位预约。请把专属地址留在自己的设备上。", [
-        ["准备添加书签", () => preparePrivateBookmark(id, address)],
-        ["复制地址", async () => {
-            try {
-                await navigator.clipboard.writeText(address);
-                if (current(id)) panel.message.textContent = "专属地址已复制。";
-            } catch {
-                field.focus();
-                field.select();
-            }
+    return `${SAFARI_LAUNCH_URL}&key=${key}`;
+}
+
+async function copyPrivateEntry(id, address) {
+    try {
+        await navigator.clipboard.writeText(address);
+        if (current(id)) panel.message.textContent = "专属地址已复制。";
+    } catch {
+        if (!current(id)) return;
+        const field = document.createElement("input");
+        field.value = address;
+        field.readOnly = true;
+        field.setAttribute("aria-label", "专属启动地址");
+        panel.art.replaceChildren(field);
+        panel.message.textContent = "请复制下方的专属地址。";
+        field.focus();
+        field.select();
+    }
+}
+
+function showSetup(id) {
+    display(id, "选一种方式保存专属入口。之后打开入口即可取码或自动预约。", [
+        ["准备添加书签", () => {
+            const address = createPrivateEntry(id);
+            if (address) preparePrivateBookmark(id, address);
         }],
-        ["返回出码", () => launch({ kind: "qr" })],
-    ], field, "专属一键预约");
+        ["复制专属地址", () => {
+            const address = createPrivateEntry(id);
+            if (address) copyPrivateEntry(id, address);
+        }],
+    ], null, "设置班车入口");
 }
 
 function requiresSignIn(result) {
@@ -196,12 +208,9 @@ function saveContinuation(task) {
 }
 
 function resumeThroughLogin(id, task) {
-    const currentUrl = new URL(window.location.href);
-    const fromBookmark = currentUrl.searchParams.get(BOOKMARK_PARAM) === "qr";
-    const state = saveContinuation({ ...task, fromBookmark });
+    const state = saveContinuation(task);
     const home = new URL(HOME_PATH, WPROC_ORIGIN);
     const login = new URL("/api/login/main", WPROC_ORIGIN);
-    if (fromBookmark) home.searchParams.set(BOOKMARK_PARAM, "qr");
     if (state) home.searchParams.set(RESUME_PARAM, state);
     login.searchParams.set("redirect_url", home.href);
     if (!state) {
@@ -221,8 +230,7 @@ function finish(id, task, result, priorMessage = "") {
     if (!current(id)) return;
     if (result.code) {
         const title = result.title.replace(/^(\d{4}-\d{2}-\d{2} \d{2})-(\d{2}) /, "$1:$2 ");
-        display(id, title, [["设置一键预约", () => createPrivateEntry(id)]],
-            drawCode(result.code), result.temporary ? "临时乘车码" : "班车乘车码");
+        display(id, title, [], drawCode(result.code), result.temporary ? "临时乘车码" : "班车乘车码");
         return;
     }
     const message = [...new Set([priorMessage, result.message].filter(Boolean))].join("\n\n");
@@ -254,15 +262,14 @@ function detectDirection() {
 }
 
 async function planAndBook(id, task) {
-    const plan = await planNearestBooking(task.direction, true);
+    const plan = await planNearestBooking(task.direction);
     if (!current(id)) return;
     if (!plan.token) {
         finish(id, task, plan);
         return;
     }
     if (!task.automatic && task.confirmed !== plan.token) {
-        display(id, plan.summary, [["确认预约并出码", () => launch({ ...task, confirmed: plan.token })]],
-            null, "预约最近一班");
+        display(id, "原班次已变化。请重新打开专属入口查找班车。");
         return;
     }
 
@@ -302,19 +309,11 @@ async function runTask(id, task) {
         return;
     }
 
-    const nearbyOnly = task.kind === "qr";
-    const result = await showNextRideCode(nearbyOnly);
+    const result = await findNearbyRideCode();
     if (!current(id)) return;
-    if (nearbyOnly && result.reason === "no_reservation") {
-        if (task.automatic) {
-            await runTask(id, { ...task, kind: "locate" });
-        } else {
-            display(id, "前后 10 分钟内没有查到预约。", [
-                ["定位找车", () => launch({ ...task, kind: "locate" })],
-                ["查看已有预约", () => launch({ ...task, kind: "reservations" })],
-                ["设置一键预约", () => createPrivateEntry(id)],
-            ]);
-        }
+    if (result.reason === "no_reservation") {
+        display(id, "正在定位查找班车…");
+        await runTask(id, { ...task, kind: "locate" });
         return;
     }
     finish(id, task, result);
@@ -326,9 +325,7 @@ function launch(task) {
     const id = ++job;
     display(id, task.kind === "locate" ? "正在定位…" : "正在查询班车…");
     if (task.kind === "setup") {
-        display(id, "绑定专属地址后，没有临近预约时会自动定位和预约。", [
-            ["生成专属启动地址", () => createPrivateEntry(id)],
-        ], null, "专属一键预约");
+        showSetup(id);
         return;
     }
     if (task.kind === "bookmark-setup") {
@@ -341,22 +338,20 @@ function launch(task) {
 function launchFromAddress(address, allowBookmark) {
     const parameters = new URLSearchParams(address.hash.slice(1));
     const kind = parameters.get("marchkov");
-    const shortcut = kind === "qr" || kind === "setup";
-    if (!shortcut && !(allowBookmark && address.searchParams.get(BOOKMARK_PARAM) === "qr")) return false;
+    const entryHash = kind === "qr" || kind === "setup";
+    const oldBookmark = allowBookmark && address.searchParams.get(BOOKMARK_PARAM) === "qr";
+    if (!entryHash && !oldBookmark) return false;
     if (kind === "qr" && history.state?.[BOOKMARK_SETUP_STATE] === address.hash) {
         launch({ kind: "bookmark-setup" });
         return true;
     }
     takeContinuation(null);
-    if (shortcut) {
-        const key = kind === "qr" ? parameters.get("key") : null;
-        address.hash = "";
-        history.replaceState(history.state, "", address);
-        launch({ kind, automatic: Boolean(key && key === readStored("localStorage", LAUNCH_KEY)) });
-    } else {
-        // Keep the public entry in the address bar when Safari saves it as a bookmark.
-        launch({ kind: "qr" });
-    }
+    const key = kind === "qr" ? parameters.get("key") : null;
+    if (entryHash) address.hash = "";
+    if (oldBookmark) address.searchParams.delete(BOOKMARK_PARAM);
+    history.replaceState(history.state, "", address);
+    const authorized = key && key === readStored("localStorage", LAUNCH_KEY);
+    launch(authorized ? { kind: "qr", automatic: true } : { kind: "setup" });
     return true;
 }
 
@@ -404,11 +399,8 @@ function handleEntry(allowBookmark = true) {
         if (entryJob !== job) return;
         const task = takeContinuation(state);
         if (!task) return;
-        if (task.fromBookmark && address.searchParams.get(BOOKMARK_PARAM) !== "qr") {
-            address.searchParams.set(BOOKMARK_PARAM, "qr");
-            history.replaceState(history.state, "", address);
-        }
-        launch(task);
+        const canContinue = task.automatic || task.kind === "book-code" || (task.kind === "plan" && task.confirmed);
+        launch(canContinue ? task : { kind: "setup" });
     })).catch(() => { /* a blocked lock leaves the ordinary Safari page available */ });
 }
 

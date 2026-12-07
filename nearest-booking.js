@@ -12,7 +12,7 @@ function shuttleDirection(routeName) {
     return campuses[0] === "新燕园" ? "to-yanyuan" : "to-xinyanyuan";
 }
 
-async function planNearestBooking(direction, withCode = false) {
+async function planNearestBooking(direction) {
     if (direction !== "to-yanyuan" && direction !== "to-xinyanyuan") {
         return { ready: "no", message: "请选定乘车方向。" };
     }
@@ -23,11 +23,9 @@ async function planNearestBooking(direction, withCode = false) {
     const now = Date.now();
     const today = new Date(now);
     const schedules = new Map();
-    if (withCode) {
-        const result = await nearbyTemporaryRide(direction, now, schedules);
-        if (result) {
-            return result;
-        }
+    const temporary = await nearbyTemporaryRide(direction, now, schedules);
+    if (temporary) {
+        return temporary;
     }
     const current = active.trips.filter((trip) => trip.departure > now && shuttleDirection(trip.name) === direction)
         .sort((first, second) => first.departure - second.departure);
@@ -37,8 +35,7 @@ async function planNearestBooking(direction, withCode = false) {
         const date = dateInBeijing(offset, today);
         const reserved = current.find((trip) => dateInBeijing(0, new Date(trip.departure)) === date);
         if (reserved) {
-            return withCode ? reservedRideCode(reserved)
-                : { ready: "no", message: `当天已有同方向的班车预约。\n${reserved.title}` };
+            return reservedRideCode(reserved);
         }
         const { trips, message } = schedules.get(date) ?? await bookingSchedule(date);
         if (message) {
@@ -51,7 +48,6 @@ async function planNearestBooking(direction, withCode = false) {
             const { resourceId, time, name, period } = bookable;
             return {
                 ready: "yes", name,
-                summary: `${date} ${time}（北京时间）\n${name}`,
                 token: btoa(JSON.stringify([Number(resourceId), date, Number(period), time])),
             };
         }
@@ -111,7 +107,7 @@ async function showBookingCode(booking, name) {
     const matches = active.trips.filter((trip) => Math.floor(trip.departure / 60000) === departure / 60000
         && (trip.resource > 0 ? trip.resource === resource : trip.name === name));
     if (matches.length !== 1) {
-        return { ready: "no", message: "班车系统暂未返回这班车的乘车码，请稍后使用「最近一班乘车码」。" };
+        return { ready: "no", message: "班车系统暂未返回这班车的乘车码，请到班车系统的「我的预约」查看。" };
     }
     return reservedRideCode(matches[0]);
 }

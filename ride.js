@@ -47,14 +47,13 @@ function compareRideTimes(a, b, now) {
     return Math.abs(a.departure - now) - Math.abs(b.departure - now) || b.departure - a.departure;
 }
 
-async function showNextRideCode(nearbyOnly = false) {
+async function findNearbyRideCode() {
     const { message, trips } = await activeTrips();
     if (message) {
         return { ready: "no", message };
     }
     const now = Date.now();
-    const latest = nearbyOnly ? now + RIDE_WINDOW_MS : Infinity;
-    const nearest = trips.filter(({ departure }) => departure >= now - RIDE_WINDOW_MS && departure <= latest)
+    const nearest = trips.filter(({ departure }) => Math.abs(departure - now) <= RIDE_WINDOW_MS)
         .sort((a, b) => compareRideTimes(a, b, now))[0];
     if (!nearest) {
         return { ready: "no", reason: "no_reservation", message: "当前没有临近或尚未发车的班车预约。" };
