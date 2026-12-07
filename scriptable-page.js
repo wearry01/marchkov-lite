@@ -12,7 +12,9 @@ async function runCampusOperation(operation, input) {
         case "nearest":
             return planNearestBooking(input.direction, input.withCode);
         case "book":
-            return input.withCode ? bookAndShowCode(input.token, input.name) : submitBookingResult(input.token);
+            return submitBookingResult(input);
+        case "book-code":
+            return showBookingCode(input.booking, input.name);
         default:
             return { ready: "no", message: "快捷入口不可用。" };
     }

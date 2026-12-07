@@ -91,11 +91,7 @@ async function nearbyTemporaryRide(direction, now, schedules) {
     return nearest ? temporaryRideCode(nearest) : null;
 }
 
-async function bookAndShowCode(token, name) {
-    const booking = await submitBookingResult(token);
-    if (!booking.trip) {
-        return booking;
-    }
+async function showBookingCode(booking, name) {
     const { resource, date, time } = booking.trip;
     const title = `${date} ${time} ${name}`;
     const departure = Date.parse(`${date}T${time}:00+08:00`);
@@ -106,18 +102,16 @@ async function bookAndShowCode(token, name) {
         return booking;
     }
     if (booking.id > 0 && booking.period > 0) {
-        const code = await reservedRideCode({ id: booking.id, period: booking.period, title });
-        return code.ready === "yes" ? code : { ready: "no", message: `${booking.message}\n\n${code.message}` };
+        return reservedRideCode({ id: booking.id, period: booking.period, title });
     }
     const active = await activeTrips();
     if (active.message) {
-        return { ready: "no", message: `${booking.message}\n\n${active.message}` };
+        return { ready: "no", message: active.message };
     }
     const matches = active.trips.filter((trip) => Math.floor(trip.departure / 60000) === departure / 60000
         && (trip.resource > 0 ? trip.resource === resource : trip.name === name));
     if (matches.length !== 1) {
-        return { ready: "no", message: `${booking.message}\n\n班车系统暂未返回这班车的乘车码，请稍后使用「最近一班乘车码」。` };
+        return { ready: "no", message: "班车系统暂未返回这班车的乘车码，请稍后使用「最近一班乘车码」。" };
     }
-    const code = await reservedRideCode(matches[0]);
-    return code.ready === "yes" ? code : { ready: "no", message: `${booking.message}\n\n${code.message}` };
+    return reservedRideCode(matches[0]);
 }

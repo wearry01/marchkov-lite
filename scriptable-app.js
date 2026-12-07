@@ -4,8 +4,7 @@ const IAAA_ORIGIN = "https://iaaa.pku.edu.cn";
 const WPROC_LOGIN = WPROC_ORIGIN + "/api/login/main?redirect_url=" + encodeURIComponent(WPROC_PAGE);
 const MENU = [
     { title: "最近一班乘车码", value: "qr" },
-    { title: "定位预约最近一班", detail: "按当前位置选方向并提交一次", value: "nearest" },
-    { title: "门户登陆", detail: "完成北大统一身份认证，跳回班车系统后关闭网页", value: "login" },
+    { title: "定位预约最近一班", detail: "按当前位置选择乘车方向", value: "nearest" },
 ];
 
 async function notify(message, title = "Marchkov-Lite") {
@@ -66,7 +65,7 @@ function explainWebError(error) {
         wproc_load: "Scriptable 内未能加载班车首页。",
         wproc_login_load: "Scriptable 内未能打开班车系统的登录入口。",
         wproc_auth_view: "无法显示北大班车登录页。",
-        wproc_auth_pending: "返回时还在北大认证页。请完成认证，等页面自动跳回班车系统后再关闭。",
+        wproc_auth_pending: "关闭网页时，北大统一身份认证尚未完成。",
         wproc_auth_landing: "班车登录跳转到了意外页面。",
         web_origin: "无法确认内置网页的所在站点。",
         web_eval: "班车页面未完成脚本通讯。",
@@ -77,8 +76,17 @@ function explainWebError(error) {
 }
 
 function needsLogin(result) {
-    return result?.ready === "no"
-        && /状态 (login_required|wrong_origin|redirect|html_response|http_error · HTTP 401)\b/.test(result.message);
+    return result.ready === "no" && (result.authRejected
+        || /(?:^|\n)状态 (login_required|redirect|html_response|http_error · HTTP 401)\b/.test(result.message));
+}
+
+async function confirmSignIn(message, action) {
+    const alert = new Alert();
+    alert.title = "登录北大班车";
+    alert.message = `${message}\n\n在 IAAA 完成认证，等页面跳回班车系统后再关闭。`;
+    alert.addAction(action);
+    alert.addCancelAction("取消");
+    return (await alert.presentAlert()) === 0;
 }
 
 async function loginPageState(view) {
@@ -98,7 +106,7 @@ async function loginPageState(view) {
 }
 
 class CampusSession {
-    async signIn() {
+    async openLoginPage() {
         // Use the same view for the official sign-in and its return to WProc.
         const view = new WebView();
         await webStep("wproc_login_load", () => view.loadURL(WPROC_LOGIN));
@@ -121,10 +129,31 @@ class CampusSession {
             throw new WebStepError("wproc_auth_landing");
         }
         this.view = view;
-        return this.run("session");
     }
 
-    async run(operation, input = null, { readOnly = true } = {}) {
+    async signIn() {
+        this.view = null;
+        let message = "班车登录会话已失效。";
+        let action = "打开 IAAA 登录";
+        while (await confirmSignIn(message, action)) {
+            try {
+                await this.openLoginPage();
+                const status = await this.evaluate("session", null);
+                if (status.ready === "yes") {
+                    return true;
+                }
+                message = status.message;
+            } catch (error) {
+                message = explainWebError(error);
+            }
+            this.view = null;
+            action = "重新打开 IAAA 登录";
+        }
+        return false;
+    }
+
+    async run(operation, input = null) {
+        const readOnly = operation !== "book";
         try {
             if (!this.view) {
                 const view = new WebView();
@@ -132,14 +161,23 @@ class CampusSession {
                 this.view = view;
             }
             const result = await this.evaluate(operation, input);
-            if (needsLogin(result)) {
-                this.view = null;
-                const instruction = operation === "session"
-                    ? "请等认证页跳回班车系统后再关闭网页。"
-                    : "请在 Scriptable 中打开「门户登陆」后重试。";
-                return { ...result, message: `${instruction}\n${result.message}` };
+            if (!needsLogin(result)) {
+                return result;
             }
-            return result;
+            // An interrupted POST can have reached WProc. Only a definite login rejection is safe to repeat.
+            const canRetry = readOnly || result.authRejected;
+            if (!await this.signIn()) {
+                return canRetry ? { ready: "no", cancelled: true } : result;
+            }
+            if (!canRetry) {
+                return result;
+            }
+            const retry = await this.evaluate(operation, input);
+            if (needsLogin(retry)) {
+                this.view = null;
+                return { ...retry, message: `班车系统仍未识别本次登录。\n${retry.message}` };
+            }
+            return retry;
         } catch (error) {
             this.view = null;
             const diagnosis = explainWebError(error);
@@ -151,7 +189,10 @@ class CampusSession {
     async evaluate(operation, input) {
         const origin = await webStep("web_origin", () => this.view.evaluateJavaScript("window.location.origin", false));
         if (origin !== WPROC_ORIGIN) {
-            return { ready: "no", message: "当前内置网页尚未进入班车系统。\n状态 wrong_origin" };
+            return {
+                ready: "no", authRejected: origin === IAAA_ORIGIN,
+                message: "当前内置网页尚未进入班车系统。\n状态 wrong_origin",
+            };
         }
         const invocation = `runCampusOperation(${JSON.stringify(operation)}, ${JSON.stringify(input)})`;
         const rejected = {
@@ -162,7 +203,7 @@ class CampusSession {
         };
         // A callback action should return undefined to WebKit, not a Promise.
         const source = `(() => {\n${CAMPUS_SCRIPT}\n${invocation}.then((value) => completion(JSON.stringify(value)), () => completion(JSON.stringify(${JSON.stringify(rejected)})));\n})();`;
-        const timeout = operation === "nearest" ? 60000 : operation === "book" ? 20000 : 15000;
+        const timeout = operation === "nearest" ? 60000 : 15000;
         const json = await webStep("web_eval", () => this.view.evaluateJavaScript(source, true), timeout);
         try {
             const result = typeof json === "string" ? JSON.parse(json) : null;
@@ -177,6 +218,9 @@ class CampusSession {
 }
 
 async function presentResult(result, title) {
+    if (result.cancelled) {
+        return;
+    }
     if (result.ready === "yes" && result.code) {
         await QuickLook.present(drawBoardingCode(result), true);
     } else {
@@ -223,8 +267,18 @@ async function bookNearest(session, withCode = false) {
         return;
     }
     const { token, name } = plan;
-    const result = await session.run("book", { token, name, withCode }, { readOnly: false });
-    await presentResult(result, plan.summary);
+    const booking = await session.run("book", token);
+    if (!withCode || (booking.ready !== "yes" && !booking.unavailable)) {
+        await presentResult(booking, plan.summary);
+        return;
+    }
+    const code = await session.run("book-code", { booking, name });
+    if (code.ready === "yes") {
+        await presentResult(code, plan.summary);
+    } else {
+        const message = [booking.message, code.message].filter(Boolean);
+        await notify([...new Set(message)].join("\n\n"), plan.summary);
+    }
 }
 
 async function main() {
@@ -243,8 +297,6 @@ async function main() {
                 await showCode(session);
             } else if (selected === "nearest") {
                 await bookNearest(session);
-            } else if (selected === "login") {
-                await presentResult(await session.signIn(), "门户登陆");
             }
         } catch (error) {
             await notify(explainWebError(error));

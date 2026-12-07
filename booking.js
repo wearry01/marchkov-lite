@@ -85,9 +85,10 @@ async function submitBookingResult(token) {
         return { ready: "yes", message, trip, id, period };
     }
     const code = businessCode(result.data);
-    const unavailable = !result.error && /^-?[0-9]{1,12}$/.test(code) && code !== "10042"
+    const authRejected = !result.error && code === "10042";
+    const unavailable = !result.error && /^-?[0-9]{1,12}$/.test(code) && !authRejected
         && /约满|名额已满|无余座|已发车/.test(cleanText(result.data?.m));
-    return { ready: "no", message, trip, unavailable };
+    return { ready: "no", message, trip, unavailable, authRejected };
 }
 
 function mutationSucceeded({ data, error }) {
