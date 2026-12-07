@@ -1,6 +1,8 @@
 const HOME_PATH = "/v2/site/index";
 const LAUNCH_KEY = "marchkov-lite.safari.launch-key";
 const RESUME_KEY = "marchkov-lite.safari.resume";
+const RESUME_PARAM = "marchkov_resume";
+const RESUME_LIFETIME = 10 * 60 * 1000;
 const DIRECTIONS = [
     ["新燕园 → 燕园", "to-yanyuan"],
     ["燕园 → 新燕园", "to-xinyanyuan"],
@@ -15,6 +17,15 @@ function readStored(storage, key) {
     } catch {
         return null;
     }
+}
+
+function randomKey() {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function withSafariLock(name, callback) {
+    return navigator.locks ? navigator.locks.request(`marchkov-lite.safari.${name}`, callback) : callback();
 }
 
 function createPanel() {
@@ -108,8 +119,7 @@ function createPrivateEntry(id) {
     try {
         key = readStored("localStorage", LAUNCH_KEY);
         if (!key) {
-            const bytes = crypto.getRandomValues(new Uint8Array(24));
-            key = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+            key = randomKey();
             localStorage.setItem(LAUNCH_KEY, key);
         }
     } catch {
@@ -140,16 +150,42 @@ function requiresSignIn(result) {
         && /(?:^|\n)状态 (login_required|redirect|html_response|http_error · HTTP 401)\b/.test(result.message);
 }
 
-function resumeThroughLogin(task) {
+function saveContinuation(task) {
+    const state = randomKey();
+    const record = JSON.stringify({
+        state, task: { ...task, triedLogin: true }, expires: Date.now() + RESUME_LIFETIME,
+    });
+    let tabRecord = record;
+    try {
+        localStorage.setItem(RESUME_KEY, record);
+        tabRecord = state;
+    } catch {
+        // A tab-local continuation is enough if the official login returns in this tab.
+    }
+    try {
+        sessionStorage.setItem(RESUME_KEY, tabRecord);
+    } catch {
+        return tabRecord === state ? state : null;
+    }
+    return state;
+}
+
+function resumeThroughLogin(id, task) {
+    const state = saveContinuation(task);
     const home = new URL(HOME_PATH, WPROC_ORIGIN);
     const login = new URL("/api/login/main", WPROC_ORIGIN);
+    if (state) home.searchParams.set(RESUME_PARAM, state);
     login.searchParams.set("redirect_url", home.href);
-    try {
-        sessionStorage.setItem(RESUME_KEY, JSON.stringify({ task: { ...task, triedLogin: true }, expires: Date.now() + 600000 }));
-    } catch {
-        home.hash = "marchkov=qr";
-        login.searchParams.set("redirect_url", home.href);
+    if (!state) {
+        display(id, "Safari 无法保留当前操作。完成登录后，请从主屏幕重新打开班车快捷指令。", [
+            ["打开 IAAA 登录", () => window.location.assign(login.href)],
+        ]);
+        return;
     }
+    const message = task.kind === "book-code" && task.booking.ready === "yes"
+        ? "预约成功，正在打开 IAAA 以继续取码…"
+        : "正在打开北大统一身份认证…";
+    display(id, message);
     window.location.assign(login.href);
 }
 
@@ -164,9 +200,9 @@ function finish(id, task, result, priorMessage = "") {
     const message = [...new Set([priorMessage, result.message].filter(Boolean))].join("\n\n");
     if (requiresSignIn(result)) {
         if (!task.triedLogin) {
-            resumeThroughLogin(task);
+            resumeThroughLogin(id, task);
         } else {
-            display(id, message, [["重新打开 IAAA", () => resumeThroughLogin(task)]]);
+            display(id, message, [["重新打开 IAAA", () => resumeThroughLogin(id, task)]]);
         }
         return;
     }
@@ -213,7 +249,7 @@ async function planAndBook(id, task) {
         }
         return;
     }
-    await runTask(id, { kind: "book-code", booking, name: plan.name, triedLogin: task.triedLogin });
+    await runTask(id, { kind: "book-code", booking, name: plan.name });
 }
 
 async function runTask(id, task) {
@@ -223,8 +259,7 @@ async function runTask(id, task) {
         return;
     }
     if (task.kind === "plan") {
-        const perform = () => current(id) && planAndBook(id, task);
-        await (navigator.locks ? navigator.locks.request("marchkov-lite.safari.booking", perform) : perform());
+        await withSafariLock("booking", () => current(id) && planAndBook(id, task));
         return;
     }
     if (task.kind === "locate") {
@@ -278,11 +313,7 @@ function launchFromAddress() {
     if (kind === "qr" || kind === "setup") {
         const key = parameters.get("key");
         const automatic = Boolean(key && key === readStored("localStorage", LAUNCH_KEY));
-        try {
-            sessionStorage.removeItem(RESUME_KEY);
-        } catch {
-            // The current launch can still proceed with browser storage disabled.
-        }
+        takeContinuation(null);
         address.hash = "";
         history.replaceState(history.state, "", address);
         launch({ kind, automatic });
@@ -291,27 +322,56 @@ function launchFromAddress() {
     return false;
 }
 
-function resumeFromLogin() {
-    const saved = readStored("sessionStorage", RESUME_KEY);
-    if (saved) {
-        try {
-            sessionStorage.removeItem(RESUME_KEY);
-            const { task, expires } = JSON.parse(saved);
-            if (task && expires > Date.now()) {
-                launch(task);
-                return true;
-            }
-        } catch {
-            // A malformed or expired continuation can be discarded.
-        }
+function parseContinuation(value) {
+    try {
+        const record = JSON.parse(value);
+        return record?.task && Number.isFinite(record.expires) ? record : null;
+    } catch {
+        return null;
     }
-    return false;
+}
+
+function takeContinuation(state) {
+    const tab = readStored("sessionStorage", RESUME_KEY);
+    const tabRecord = parseContinuation(tab);
+    const expected = state ?? tabRecord?.state ?? tab;
+    const shared = parseContinuation(readStored("localStorage", RESUME_KEY));
+    const matchesShared = shared && expected && shared.state === expected;
+    const matchesTab = tabRecord && (state === null || tabRecord.state === state);
+    const record = matchesShared ? shared : (matchesTab ? tabRecord : null);
+    try {
+        if (matchesShared) localStorage.removeItem(RESUME_KEY);
+        if (state === null || tab === state || matchesTab) sessionStorage.removeItem(RESUME_KEY);
+    } catch {
+        // A continuation must be consumed before an operation is allowed to run.
+        return null;
+    }
+    return record?.expires > Date.now() ? record.task : null;
+}
+
+function handleEntry() {
+    const address = new URL(window.location.href);
+    const state = address.searchParams.get(RESUME_PARAM);
+    if (state === null && launchFromAddress()) return;
+    if (state === null && !readStored("sessionStorage", RESUME_KEY)) return;
+    if (state !== null) {
+        address.searchParams.delete(RESUME_PARAM);
+        const kind = new URLSearchParams(address.hash.slice(1)).get("marchkov");
+        if (kind === "qr" || kind === "setup") address.hash = "";
+        history.replaceState(history.state, "", address);
+    }
+    const entryJob = job;
+    Promise.resolve(withSafariLock("resume", () => {
+        if (entryJob !== job) return;
+        const task = takeContinuation(state);
+        if (task) launch(task);
+    })).catch(() => { /* a blocked lock leaves the ordinary Safari page available */ });
 }
 
 if (window.top === window && window.location.origin === WPROC_ORIGIN && window.location.pathname === HOME_PATH) {
-    window.addEventListener("hashchange", launchFromAddress);
+    window.addEventListener("hashchange", handleEntry);
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted && !launchFromAddress()) resumeFromLogin();
+        if (event.persisted) handleEntry();
     });
-    if (!launchFromAddress()) resumeFromLogin();
+    handleEntry();
 }

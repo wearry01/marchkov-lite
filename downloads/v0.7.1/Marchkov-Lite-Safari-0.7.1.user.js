@@ -1,5 +1,16 @@
-// Variables used by Scriptable.
-// icon-color: deep-blue; icon-glyph: qrcode;
+// ==UserScript==
+// @name         Marchkov-Lite Safari
+// @namespace    https://github.com/wearry01/marchkov-lite
+// @version      0.7.1
+// @description  北大班车取码与定位预约
+// @match        https://wproc.pku.edu.cn/v2/site/index*
+// @run-at       document-end
+// @noframes
+// @grant        none
+// ==/UserScript==
+
+(() => {
+"use strict";
 /*
 MIT License
 
@@ -24,6 +35,474 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 */
+// Campus outline © OpenStreetMap contributors · https://www.openstreetmap.org/copyright
+const XINYANYUAN_BOUNDARY = [[40.1799305, 116.1496762], [40.1795043, 116.151028], [40.1793182, 116.1525223], [40.1792833, 116.1532714], [40.17946, 116.1551083], [40.1794834, 116.155519], [40.1793953, 116.1556356], [40.1795808, 116.1579632], [40.1797652, 116.1597405], [40.1802633, 116.1622774], [40.180078, 116.1627868], [40.1781082, 116.1631142], [40.1710116, 116.1643857], [40.1710394, 116.1630519], [40.171228, 116.1623959], [40.1710559, 116.1622635], [40.1696859, 116.1614049], [40.1701538, 116.1606557], [40.1705024, 116.1599479], [40.1706409, 116.1592287], [40.1720668, 116.1589957], [40.172036, 116.1585806], [40.17331, 116.1583653], [40.1730244, 116.1569551], [40.1729534, 116.1558933], [40.174183, 116.1556155], [40.1748142, 116.1553523], [40.1753349, 116.1548812], [40.1755567, 116.1545293], [40.1755395, 116.1526632], [40.1763781, 116.1526465], [40.1763909, 116.1501592], [40.1755051, 116.1503125], [40.1755027, 116.1501184], [40.178258, 116.1497114], [40.1799677, 116.1494589]];
+const SAFARI_LAUNCH_URL = "https://wproc.pku.edu.cn/v2/site/index#marchkov=qr";
+function dateInBeijing(daysFromToday, now = new Date()) {
+    // Shanghai uses UTC+08:00 throughout the available booking window.
+    const hoursFromUTC = 8;
+    const millisecondsToAdd = (daysFromToday * 24 + hoursFromUTC) * 60 * 60 * 1000;
+    return new Date(now.getTime() + millisecondsToAdd).toISOString().slice(0, 10);
+}
+
+function cleanText(value) {
+    return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+}
+
+function normalizedDate(value) {
+    const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(cleanText(value));
+    if (!match) {
+        return "";
+    }
+    const [, year, month, day] = match;
+    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
+function normalizedTime(value) {
+    const match = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(cleanText(value));
+    if (!match || Number(match[1]) > 23) {
+        return "";
+    }
+    return `${match[1].padStart(2, "0")}:${match[2]}`;
+}
+
+function collectTrips(routes, date) {
+    if (!Array.isArray(routes)) {
+        return null;
+    }
+
+    const trips = new Map();
+    let hasTables = routes.length === 0;
+    for (const route of routes) {
+        const table = route?.table;
+        if (!table || typeof table !== "object") {
+            continue;
+        }
+        hasTables = true;
+
+        const name = cleanText(route.name) || "路线名称未知";
+        for (const slots of Object.values(table)) {
+            if (!Array.isArray(slots)) {
+                continue;
+            }
+            for (const slot of slots) {
+                if (normalizedDate(slot?.abscissa) !== date) {
+                    continue;
+                }
+                const time = normalizedTime(slot.yaxis);
+                if (!time) {
+                    continue;
+                }
+                const key = JSON.stringify([route.id ?? name, slot.time_id ?? time, time]);
+                if (trips.has(key)) {
+                    continue;
+                }
+                const margin = nonnegativeInteger(slot.row?.margin);
+                trips.set(key, { time, name, margin, resourceId: route.id, period: slot.time_id });
+            }
+        }
+    }
+
+    return hasTables ? [...trips.values()].sort((a, b) => a.time.localeCompare(b.time)) : null;
+}
+
+function nonnegativeInteger(value) {
+    if (typeof value !== "number" && !(typeof value === "string" && /^[0-9]+$/.test(value))) {
+        return null;
+    }
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+const WPROC_ORIGIN = "https://wproc.pku.edu.cn";
+const WRONG_ORIGIN = "请用 Safari 打开北大班车页面。\n状态 wrong_origin";
+
+function scheduleParams(date) {
+    return { hall_id: "1", time: date, p: "1", page_size: "0" };
+}
+
+function requestActiveReservations() {
+    return requestWproc("my-list-time", { p: "1", page_size: "0", status: "2", sort_time: "true", sort: "asc" });
+}
+
+function businessCode(data) {
+    const value = data?.e;
+    return typeof value === "number" || typeof value === "string" ? String(value) : "";
+}
+
+async function requestWproc(endpoint, params, body) {
+    const url = new URL(`/site/reservation/${endpoint}`, WPROC_ORIGIN);
+    url.search = new URLSearchParams(params).toString();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+        const response = await fetch(url, {
+            method: body ? "POST" : "GET",
+            body,
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "manual",
+            signal: controller.signal,
+        });
+
+        if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+            return { error: "redirect" };
+        }
+
+        const httpStatus = `HTTP ${response.status}`;
+        if (!response.ok) {
+            return { error: "http_error", httpStatus };
+        }
+
+        const text = await response.text();
+        if (text.trimStart().startsWith("<")) {
+            return { error: "html_response", httpStatus };
+        }
+        try {
+            return { data: JSON.parse(text), httpStatus };
+        } catch {
+            return { error: "invalid_json", httpStatus };
+        }
+    } catch {
+        return { error: controller.signal.aborted ? "timeout" : "network_error" };
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function queryError(result) {
+    const { error, data, httpStatus } = result;
+    const details = [error, httpStatus].filter(Boolean).join(" · ");
+    const code = businessCode(data);
+    if (error) {
+        return `查询失败。请确认官方预约页面能否正常打开。\n状态 ${details}`;
+    }
+    if (code === "0") {
+        return "";
+    }
+    if (code === "10042") {
+        return `班车登录会话已失效。\n状态 login_required · ${httpStatus} · e: ${code}`;
+    }
+    if (/^\d{1,12}$/.test(code)) {
+        return `WProc 返回业务错误。\n状态 business_error · ${httpStatus} · e: ${code}`;
+    }
+    return `响应缺少可识别的业务码。\n状态 unexpected_response · ${httpStatus}`;
+}
+
+function upcomingDeparture(date, time) {
+    return Date.parse(`${date}T${time}:00+08:00`) > Date.now();
+}
+
+function unpackBooking(token) {
+    try {
+        const [rawResource, date, rawPeriod, time] = JSON.parse(atob(token));
+        const resource = nonnegativeInteger(rawResource);
+        const period = nonnegativeInteger(rawPeriod);
+        if (resource > 0 && period !== null
+            && typeof date === "string" && date === normalizedDate(date)
+            && typeof time === "string" && time === normalizedTime(time)
+            && upcomingDeparture(date, time)) {
+            return { resource, date, period, time };
+        }
+    } catch {
+        // A missing selection or an unreadable token cannot authorize a request.
+    }
+    return null;
+}
+
+async function submitBookingResult(token) {
+    if (window.location.origin !== WPROC_ORIGIN) {
+        return { ready: "no", message: WRONG_ORIGIN };
+    }
+    const trip = unpackBooking(token);
+    if (!trip) {
+        return { ready: "no", message: "班次选择已失效。请重新查询。\n状态 invalid_selection" };
+    }
+    const body = new URLSearchParams({
+        resource_id: String(trip.resource),
+        data: JSON.stringify([{ date: trip.date, period: trip.period, sub_resource_id: 0 }]),
+    });
+    const result = await requestWproc("launch", undefined, body);
+    const message = mutationResult(result, "预约", `${trip.date} ${trip.time}（北京时间）\n可在「我的预约」查看。`);
+    if (mutationSucceeded(result)) {
+        const id = nonnegativeInteger(result.data?.d?.id);
+        const period = nonnegativeInteger(result.data?.d?.hall_appointment_data_id);
+        return { ready: "yes", message, trip, id, period };
+    }
+    const code = businessCode(result.data);
+    const authRejected = !result.error && code === "10042";
+    const unavailable = !result.error && /^-?[0-9]{1,12}$/.test(code) && !authRejected
+        && /约满|名额已满|无余座|已发车/.test(cleanText(result.data?.m));
+    return { ready: "no", message, trip, unavailable, authRejected };
+}
+
+function mutationSucceeded({ data, error }) {
+    const code = businessCode(data);
+    return !error && (code === "0" || (code === "" && cleanText(data?.m) === "操作成功"));
+}
+
+function mutationResult(result, operation, detail = "") {
+    const { data, error, httpStatus } = result;
+    const code = businessCode(data);
+    const message = cleanText(data?.m);
+    if (mutationSucceeded(result)) {
+        return [`${operation}成功。`, detail].filter(Boolean).join("\n");
+    }
+    if (code === "10042") {
+        return "班车登录会话已失效。\n状态 login_required · e: 10042";
+    }
+    if (/^-?[0-9]{1,12}$/.test(code)) {
+        return `${operation}未成功。${message ? "\n" + message.slice(0, 160) : ""}\n状态 business_error · e: ${code}`;
+    }
+    const details = [error || "unexpected_response", httpStatus].filter(Boolean).join(" · ");
+    return `${operation}结果待确认。请先到「我的预约」核对，再决定是否重试。\n状态 ${details}`;
+}
+
+const RIDE_WINDOW_MS = 10 * 60 * 1000;
+
+function activeTrip(reservation) {
+    const id = nonnegativeInteger(reservation?.id);
+    const period = nonnegativeInteger(reservation?.hall_appointment_data_id)
+        || nonnegativeInteger(reservation?.periodList?.[0]?.id);
+    const parts = /^([^ T]+)[ T](\d{1,2}:\d{2}(?::\d{2})?)$/.exec(cleanText(reservation?.appointment_tim));
+    if (!(id > 0) || !(period > 0) || !parts) {
+        return null;
+    }
+    const date = normalizedDate(parts[1]);
+    const time = normalizedTime(parts[2]);
+    if (!date || !time) {
+        return null;
+    }
+    const seconds = parts[2].split(":")[2] ?? "00";
+    const departure = Date.parse(`${date}T${time}:${seconds}+08:00`);
+    if (!Number.isFinite(departure) || dateInBeijing(0, new Date(departure)) !== date) {
+        return null;
+    }
+    const name = cleanText(reservation?.resource_name) || "路线名称未知";
+    const resource = nonnegativeInteger(reservation.resource_id);
+    return { id, period, resource, departure, name, title: `${date} ${time} ${name}` };
+}
+
+async function activeTrips() {
+    if (window.location.origin !== WPROC_ORIGIN) {
+        return { message: WRONG_ORIGIN };
+    }
+    const result = await requestActiveReservations();
+    const error = queryError(result);
+    if (error) {
+        return { message: error };
+    }
+    const rows = result.data.d?.data;
+    if (!Array.isArray(rows)) {
+        return { message: "无法读取预约列表。\n状态 unexpected_response" };
+    }
+    const trips = rows.map(activeTrip).filter(Boolean);
+    if (rows.length && trips.length === 0) {
+        return { message: "无法识别当前预约的时间或编号。\n状态 unexpected_response" };
+    }
+    return { trips };
+}
+
+function compareRideTimes(a, b, now) {
+    return Math.abs(a.departure - now) - Math.abs(b.departure - now) || b.departure - a.departure;
+}
+
+async function showNextRideCode(nearbyOnly = false) {
+    const { message, trips } = await activeTrips();
+    if (message) {
+        return { ready: "no", message };
+    }
+    const now = Date.now();
+    const latest = nearbyOnly ? now + RIDE_WINDOW_MS : Infinity;
+    const nearest = trips.filter(({ departure }) => departure >= now - RIDE_WINDOW_MS && departure <= latest)
+        .sort((a, b) => compareRideTimes(a, b, now))[0];
+    if (!nearest) {
+        return { ready: "no", reason: "no_reservation", message: "当前没有临近或尚未发车的班车预约。" };
+    }
+    return reservedRideCode(nearest);
+}
+
+function reservedRideCode({ id, period, title }) {
+    return requestRideCode({
+        type: "0", id: String(id), hall_appointment_data_id: String(period),
+    }, title);
+}
+
+function temporaryRideCode({ resource, date, time, title }) {
+    return requestRideCode({
+        type: "1", resource_id: String(resource), text: `${date} ${time}`,
+    }, title, true);
+}
+
+async function requestRideCode(params, title, temporary = false) {
+    const result = await requestWproc("get-sign-qrcode", params);
+    const error = queryError(result);
+    if (error) {
+        const reason = cleanText(result.data?.m).slice(0, 160);
+        return { ready: "no", message: [title, error, reason].filter(Boolean).join("\n") };
+    }
+    const code = result.data.d?.code;
+    if (typeof code !== "string" || !code.trim()) {
+        return { ready: "no", message: `${title}\nWProc 未返回有效的乘车码。\n状态 no_ride_code` };
+    }
+    // Preserve the exact service payload for the native QR encoder.
+    return { ready: "yes", code, title: title.replace(/[/:\\]/g, "-"), temporary };
+}
+
+function shuttleDirection(routeName) {
+    const name = cleanText(routeName);
+    if (/往返|双向|循环|200\s*号|十三陵|[↔⇄⇆⇌]/.test(name)) {
+        return null;
+    }
+    // Match 新燕园 as a whole so that it does not count as 燕园 as well.
+    const route = name.replace(/[（(][^()（）]*[）)]/g, "");
+    const campuses = route.match(/新燕园|燕园/g);
+    if (campuses?.length !== 2 || campuses[0] === campuses[1]) {
+        return null;
+    }
+    return campuses[0] === "新燕园" ? "to-yanyuan" : "to-xinyanyuan";
+}
+
+async function planNearestBooking(direction, withCode = false) {
+    if (direction !== "to-yanyuan" && direction !== "to-xinyanyuan") {
+        return { ready: "no", message: "请选定乘车方向。" };
+    }
+    const active = await activeTrips();
+    if (active.message) {
+        return { ready: "no", message: active.message };
+    }
+    const now = Date.now();
+    const today = new Date(now);
+    const schedules = new Map();
+    if (withCode) {
+        const result = await nearbyTemporaryRide(direction, now, schedules);
+        if (result) {
+            return result;
+        }
+    }
+    const current = active.trips.filter((trip) => trip.departure > now && shuttleDirection(trip.name) === direction)
+        .sort((first, second) => first.departure - second.departure);
+
+    // The PKU booking guide covers today and the following seven days.
+    for (let offset = 0; offset <= 7; offset += 1) {
+        const date = dateInBeijing(offset, today);
+        const reserved = current.find((trip) => dateInBeijing(0, new Date(trip.departure)) === date);
+        if (reserved) {
+            return withCode ? reservedRideCode(reserved)
+                : { ready: "no", message: `当天已有同方向的班车预约。\n${reserved.title}` };
+        }
+        const { trips, message } = schedules.get(date) ?? await bookingSchedule(date);
+        if (message) {
+            return { ready: "no", message };
+        }
+        const bookable = trips.find((trip) => shuttleDirection(trip.name) === direction && trip.margin > 0
+            && nonnegativeInteger(trip.resourceId) > 0 && nonnegativeInteger(trip.period) !== null
+            && upcomingDeparture(date, trip.time));
+        if (bookable) {
+            const { resourceId, time, name, period } = bookable;
+            return {
+                ready: "yes", name,
+                summary: `${date} ${time}（北京时间）\n${name}`,
+                token: btoa(JSON.stringify([Number(resourceId), date, Number(period), time])),
+            };
+        }
+    }
+    const label = direction === "to-yanyuan" ? "新燕园 → 燕园" : "燕园 → 新燕园";
+    return { ready: "no", message: `预约窗口内没有查到 ${label} 方向有余座、尚未发车的班次。` };
+}
+
+async function bookingSchedule(date) {
+    const result = await requestWproc("list-page", scheduleParams(date));
+    const error = queryError(result);
+    if (error) {
+        return { message: error };
+    }
+    const trips = collectTrips(result.data.d?.list, date);
+    return trips ? { trips } : { message: "无法读取班次列表。\n状态 unexpected_response" };
+}
+
+async function nearbyTemporaryRide(direction, now, schedules) {
+    const firstDate = dateInBeijing(0, new Date(now - RIDE_WINDOW_MS));
+    const lastDate = dateInBeijing(0, new Date(now + RIDE_WINDOW_MS));
+    const dates = [...new Set([firstDate, lastDate])];
+    const candidates = [];
+    for (const date of dates) {
+        const schedule = await bookingSchedule(date);
+        schedules.set(date, schedule);
+        for (const trip of schedule.trips ?? []) {
+            const departure = Date.parse(`${date}T${trip.time}:00+08:00`);
+            const resource = nonnegativeInteger(trip.resourceId);
+            if (resource > 0 && shuttleDirection(trip.name) === direction
+                && Math.abs(departure - now) <= RIDE_WINDOW_MS && (trip.margin === 0 || departure <= now)) {
+                candidates.push({ resource, date, time: trip.time, departure, title: `${date} ${trip.time} ${trip.name}` });
+            }
+        }
+    }
+    const nearest = candidates.sort((first, second) => compareRideTimes(first, second, now))[0];
+    return nearest ? temporaryRideCode(nearest) : null;
+}
+
+async function showBookingCode(booking, name) {
+    const { resource, date, time } = booking.trip;
+    const title = `${date} ${time} ${name}`;
+    const departure = Date.parse(`${date}T${time}:00+08:00`);
+    if (booking.ready !== "yes") {
+        if (booking.unavailable && Math.abs(departure - Date.now()) <= RIDE_WINDOW_MS) {
+            return temporaryRideCode({ resource, date, time, title });
+        }
+        return booking;
+    }
+    if (booking.id > 0 && booking.period > 0) {
+        return reservedRideCode({ id: booking.id, period: booking.period, title });
+    }
+    const active = await activeTrips();
+    if (active.message) {
+        return { ready: "no", message: active.message };
+    }
+    const matches = active.trips.filter((trip) => Math.floor(trip.departure / 60000) === departure / 60000
+        && (trip.resource > 0 ? trip.resource === resource : trip.name === name));
+    if (matches.length !== 1) {
+        return { ready: "no", message: "班车系统暂未返回这班车的乘车码，请稍后使用「最近一班乘车码」。" };
+    }
+    return reservedRideCode(matches[0]);
+}
+
+// XINYANYUAN_BOUNDARY is embedded from the public OpenStreetMap campus outline.
+// Coordinates from Location.current() remain in this Scriptable runtime.
+function bookingDirection(position, boundary = XINYANYUAN_BOUNDARY) {
+    const { latitude, longitude, horizontalAccuracy } = position ?? {};
+    if (![latitude, longitude, horizontalAccuracy].every(Number.isFinite)
+        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || horizontalAccuracy < 0) {
+        return null;
+    }
+
+    const latitudeScale = 111195;
+    const longitudeScale = latitudeScale * Math.cos(boundary[0][0] * Math.PI / 180);
+    const points = boundary.map(([lat, lon]) => [(lon - longitude) * longitudeScale, (lat - latitude) * latitudeScale]);
+    let inside = false;
+    let distanceSquared = Infinity;
+    for (let i = 0; i < points.length; i += 1) {
+        const [x, y] = points[i];
+        const [nextX, nextY] = points[(i + 1) % points.length];
+        const dx = nextX - x;
+        const dy = nextY - y;
+        if ((y > 0) !== (nextY > 0) && x - y * dx / dy > 0) {
+            inside = !inside;
+        }
+        const lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared === 0) {
+            continue;
+        }
+        const fraction = Math.min(1, Math.max(0, -(x * dx + y * dy) / lengthSquared));
+        distanceSquared = Math.min(distanceSquared, (x + fraction * dx) ** 2 + (y + fraction * dy) ** 2);
+    }
+
+    if (distanceSquared <= horizontalAccuracy ** 2) {
+        return null;
+    }
+    return inside ? "to-yanyuan" : "to-xinyanyuan";
+}
+
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -2322,360 +2801,382 @@ var qrcode = function() {
     return qrcode;
 }));
 
-// Campus outline © OpenStreetMap contributors · https://www.openstreetmap.org/copyright
-const XINYANYUAN_BOUNDARY = [[40.1799305, 116.1496762], [40.1795043, 116.151028], [40.1793182, 116.1525223], [40.1792833, 116.1532714], [40.17946, 116.1551083], [40.1794834, 116.155519], [40.1793953, 116.1556356], [40.1795808, 116.1579632], [40.1797652, 116.1597405], [40.1802633, 116.1622774], [40.180078, 116.1627868], [40.1781082, 116.1631142], [40.1710116, 116.1643857], [40.1710394, 116.1630519], [40.171228, 116.1623959], [40.1710559, 116.1622635], [40.1696859, 116.1614049], [40.1701538, 116.1606557], [40.1705024, 116.1599479], [40.1706409, 116.1592287], [40.1720668, 116.1589957], [40.172036, 116.1585806], [40.17331, 116.1583653], [40.1730244, 116.1569551], [40.1729534, 116.1558933], [40.174183, 116.1556155], [40.1748142, 116.1553523], [40.1753349, 116.1548812], [40.1755567, 116.1545293], [40.1755395, 116.1526632], [40.1763781, 116.1526465], [40.1763909, 116.1501592], [40.1755051, 116.1503125], [40.1755027, 116.1501184], [40.178258, 116.1497114], [40.1799677, 116.1494589]];
-// XINYANYUAN_BOUNDARY is embedded from the public OpenStreetMap campus outline.
-// Coordinates from Location.current() remain in this Scriptable runtime.
-function bookingDirection(position, boundary = XINYANYUAN_BOUNDARY) {
-    const { latitude, longitude, horizontalAccuracy } = position ?? {};
-    if (![latitude, longitude, horizontalAccuracy].every(Number.isFinite)
-        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || horizontalAccuracy < 0) {
+const HOME_PATH = "/v2/site/index";
+const LAUNCH_KEY = "marchkov-lite.safari.launch-key";
+const RESUME_KEY = "marchkov-lite.safari.resume";
+const RESUME_PARAM = "marchkov_resume";
+const RESUME_LIFETIME = 10 * 60 * 1000;
+const DIRECTIONS = [
+    ["新燕园 → 燕园", "to-yanyuan"],
+    ["燕园 → 新燕园", "to-xinyanyuan"],
+];
+
+let panel;
+let job = 0;
+
+function readStored(storage, key) {
+    try {
+        return window[storage].getItem(key);
+    } catch {
         return null;
     }
-
-    const latitudeScale = 111195;
-    const longitudeScale = latitudeScale * Math.cos(boundary[0][0] * Math.PI / 180);
-    const points = boundary.map(([lat, lon]) => [(lon - longitude) * longitudeScale, (lat - latitude) * latitudeScale]);
-    let inside = false;
-    let distanceSquared = Infinity;
-    for (let i = 0; i < points.length; i += 1) {
-        const [x, y] = points[i];
-        const [nextX, nextY] = points[(i + 1) % points.length];
-        const dx = nextX - x;
-        const dy = nextY - y;
-        if ((y > 0) !== (nextY > 0) && x - y * dx / dy > 0) {
-            inside = !inside;
-        }
-        const lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared === 0) {
-            continue;
-        }
-        const fraction = Math.min(1, Math.max(0, -(x * dx + y * dy) / lengthSquared));
-        distanceSquared = Math.min(distanceSquared, (x + fraction * dx) ** 2 + (y + fraction * dy) ** 2);
-    }
-
-    if (distanceSquared <= horizontalAccuracy ** 2) {
-        return null;
-    }
-    return inside ? "to-yanyuan" : "to-xinyanyuan";
 }
 
-const CAMPUS_SCRIPT = "function dateInBeijing(daysFromToday, now = new Date()) {\n    // Shanghai uses UTC+08:00 throughout the available booking window.\n    const hoursFromUTC = 8;\n    const millisecondsToAdd = (daysFromToday * 24 + hoursFromUTC) * 60 * 60 * 1000;\n    return new Date(now.getTime() + millisecondsToAdd).toISOString().slice(0, 10);\n}\n\nfunction cleanText(value) {\n    return typeof value === \"string\" ? value.trim().replace(/\\s+/g, \" \") : \"\";\n}\n\nfunction normalizedDate(value) {\n    const match = /^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/.exec(cleanText(value));\n    if (!match) {\n        return \"\";\n    }\n    const [, year, month, day] = match;\n    return `${year}-${month.padStart(2, \"0\")}-${day.padStart(2, \"0\")}`;\n}\n\nfunction normalizedTime(value) {\n    const match = /^(\\d{1,2}):([0-5]\\d)(?::[0-5]\\d)?$/.exec(cleanText(value));\n    if (!match || Number(match[1]) > 23) {\n        return \"\";\n    }\n    return `${match[1].padStart(2, \"0\")}:${match[2]}`;\n}\n\nfunction collectTrips(routes, date) {\n    if (!Array.isArray(routes)) {\n        return null;\n    }\n\n    const trips = new Map();\n    let hasTables = routes.length === 0;\n    for (const route of routes) {\n        const table = route?.table;\n        if (!table || typeof table !== \"object\") {\n            continue;\n        }\n        hasTables = true;\n\n        const name = cleanText(route.name) || \"路线名称未知\";\n        for (const slots of Object.values(table)) {\n            if (!Array.isArray(slots)) {\n                continue;\n            }\n            for (const slot of slots) {\n                if (normalizedDate(slot?.abscissa) !== date) {\n                    continue;\n                }\n                const time = normalizedTime(slot.yaxis);\n                if (!time) {\n                    continue;\n                }\n                const key = JSON.stringify([route.id ?? name, slot.time_id ?? time, time]);\n                if (trips.has(key)) {\n                    continue;\n                }\n                const margin = nonnegativeInteger(slot.row?.margin);\n                trips.set(key, { time, name, margin, resourceId: route.id, period: slot.time_id });\n            }\n        }\n    }\n\n    return hasTables ? [...trips.values()].sort((a, b) => a.time.localeCompare(b.time)) : null;\n}\n\nfunction nonnegativeInteger(value) {\n    if (typeof value !== \"number\" && !(typeof value === \"string\" && /^[0-9]+$/.test(value))) {\n        return null;\n    }\n    const number = Number(value);\n    return Number.isSafeInteger(number) && number >= 0 ? number : null;\n}\n\nfunction formatSchedule(routes, date) {\n    const title = `${date} 班次（北京时间）`;\n    const trips = collectTrips(routes, date);\n    if (!trips) {\n        return `${title}\\n无法读取班次列表。\\n状态 unexpected_response`;\n    }\n    if (trips.length === 0) {\n        return `${title}\\nWProc 未返回这一天的班次。`;\n    }\n    const lines = trips.map(({ time, name, margin }) => {\n        const seats = margin === null ? \"余座未知\" : `余座 ${margin}`;\n        return `${time}  ${name} · ${seats}`;\n    });\n    return [`${title} · 共 ${lines.length} 班`, \"\", ...lines].join(\"\\n\");\n}\n\nfunction formatReservations(reservations) {\n    if (!Array.isArray(reservations)) {\n        return \"无法读取预约列表。\\n状态 unexpected_response\";\n    }\n    if (reservations.length === 0) {\n        return \"我的预约\\n当前没有预约。\";\n    }\n    const lines = reservations.map((reservation) => {\n        const time = cleanText(reservation?.appointment_tim);\n        const name = cleanText(reservation?.resource_name);\n        return [time, name].filter(Boolean).join(\" · \");\n    }).filter(Boolean);\n    if (lines.length === 0) {\n        return \"无法读取预约详情。\\n状态 unexpected_response\";\n    }\n    return [`我的预约 · 共 ${lines.length} 条`, \"\", ...lines].join(\"\\n\");\n}\n\nconst WPROC_ORIGIN = \"https://wproc.pku.edu.cn\";\nconst WRONG_ORIGIN = \"请在 Safari 打开已登录的北大班车预约页面，再从分享菜单运行。\\n状态 wrong_origin\";\n\nfunction scheduleParams(date) {\n    return { hall_id: \"1\", time: date, p: \"1\", page_size: \"0\" };\n}\n\nfunction requestActiveReservations() {\n    return requestWproc(\"my-list-time\", { p: \"1\", page_size: \"0\", status: \"2\", sort_time: \"true\", sort: \"asc\" });\n}\n\nfunction businessCode(data) {\n    const value = data?.e;\n    return typeof value === \"number\" || typeof value === \"string\" ? String(value) : \"\";\n}\n\nasync function requestWproc(endpoint, params, body) {\n    const url = new URL(`/site/reservation/${endpoint}`, WPROC_ORIGIN);\n    url.search = new URLSearchParams(params).toString();\n    const controller = new AbortController();\n    const timeout = setTimeout(() => controller.abort(), 5000);\n    try {\n        const response = await fetch(url, {\n            method: body ? \"POST\" : \"GET\",\n            body,\n            credentials: \"same-origin\",\n            cache: \"no-store\",\n            redirect: \"manual\",\n            signal: controller.signal,\n        });\n\n        if (response.type === \"opaqueredirect\" || (response.status >= 300 && response.status < 400)) {\n            return { error: \"redirect\" };\n        }\n\n        const httpStatus = `HTTP ${response.status}`;\n        if (!response.ok) {\n            return { error: \"http_error\", httpStatus };\n        }\n\n        const text = await response.text();\n        if (text.trimStart().startsWith(\"<\")) {\n            return { error: \"html_response\", httpStatus };\n        }\n        try {\n            return { data: JSON.parse(text), httpStatus };\n        } catch {\n            return { error: \"invalid_json\", httpStatus };\n        }\n    } catch {\n        return { error: controller.signal.aborted ? \"timeout\" : \"network_error\" };\n    } finally {\n        clearTimeout(timeout);\n    }\n}\n\nfunction queryError(result) {\n    const { error, data, httpStatus } = result;\n    const details = [error, httpStatus].filter(Boolean).join(\" · \");\n    const code = businessCode(data);\n    if (error) {\n        return `查询失败。请确认官方预约页面能否正常打开。\\n状态 ${details}`;\n    }\n    if (code === \"0\") {\n        return \"\";\n    }\n    if (code === \"10042\") {\n        return `WProc 未识别有效的登录会话。请在官方页面确认登录后再试。\\n状态 login_required · ${httpStatus} · e: ${code}`;\n    }\n    if (/^\\d{1,12}$/.test(code)) {\n        return `WProc 返回业务错误。\\n状态 business_error · ${httpStatus} · e: ${code}`;\n    }\n    return `响应缺少可识别的业务码。\\n状态 unexpected_response · ${httpStatus}`;\n}\n\nasync function query(selection, dayChoices) {\n    if (window.location.origin !== WPROC_ORIGIN) {\n        return WRONG_ORIGIN;\n    }\n    const day = dayChoices.indexOf(selection);\n    const isMyReservations = selection === \"我的预约\";\n    if (!isMyReservations && day === -1) {\n        return \"请选择要查询的日期。\";\n    }\n    const date = isMyReservations ? \"\" : dateInBeijing(day);\n    const result = isMyReservations\n        ? await requestActiveReservations()\n        : await requestWproc(\"list-page\", scheduleParams(date));\n    const error = queryError(result);\n    if (error) {\n        return error;\n    }\n    return isMyReservations ? formatReservations(result.data.d?.data) : formatSchedule(result.data.d?.list, date);\n}\n\nfunction upcomingDeparture(date, time) {\n    return Date.parse(`${date}T${time}:00+08:00`) > Date.now();\n}\n\nasync function prepareBooking(selection, dayChoices) {\n    if (window.location.origin !== WPROC_ORIGIN) {\n        return { ready: \"no\", message: WRONG_ORIGIN };\n    }\n    const day = dayChoices.indexOf(selection);\n    if (day === -1) {\n        return { ready: \"no\", message: \"请选择预约日期。\" };\n    }\n    const date = dateInBeijing(day);\n    const result = await requestWproc(\"list-page\", scheduleParams(date));\n    const error = queryError(result);\n    if (error) {\n        return { ready: \"no\", message: error };\n    }\n    const trips = collectTrips(result.data.d?.list, date);\n    if (!trips) {\n        return { ready: \"no\", message: \"无法读取班次列表。\\n状态 unexpected_response\" };\n    }\n\n    const options = {};\n    for (const { time, name, margin, resourceId, period } of trips) {\n        const resource = nonnegativeInteger(resourceId);\n        const slot = nonnegativeInteger(period);\n        if (!(margin > 0) || !(resource > 0) || slot === null || !upcomingDeparture(date, time)) {\n            continue;\n        }\n        const label = `${time}  ${name} · 余座 ${margin}`;\n        let option = label;\n        for (let number = 2; Object.hasOwn(options, option); number += 1) {\n            option = `${label}（班次 ${number}）`;\n        }\n        options[option] = {\n            summary: `${date}（北京时间）\\n${option}`,\n            token: btoa(JSON.stringify([resource, date, slot, time])),\n        };\n    }\n    if (Object.keys(options).length === 0) {\n        return { ready: \"no\", message: `${date} 没有查到有余座且尚未发车的班次。` };\n    }\n    return { ready: \"yes\", options };\n}\n\nfunction unpackBooking(token) {\n    try {\n        const [rawResource, date, rawPeriod, time] = JSON.parse(atob(token));\n        const resource = nonnegativeInteger(rawResource);\n        const period = nonnegativeInteger(rawPeriod);\n        if (resource > 0 && period !== null\n            && typeof date === \"string\" && date === normalizedDate(date)\n            && typeof time === \"string\" && time === normalizedTime(time)\n            && upcomingDeparture(date, time)) {\n            return { resource, date, period, time };\n        }\n    } catch {\n        // A missing selection or an unreadable token cannot authorize a request.\n    }\n    return null;\n}\n\nasync function submitBooking(token) {\n    if (window.location.origin !== WPROC_ORIGIN) {\n        return WRONG_ORIGIN;\n    }\n    const trip = unpackBooking(token);\n    if (!trip) {\n        return \"班次选择已失效。请重新查询。\\n状态 invalid_selection\";\n    }\n    const body = new URLSearchParams({\n        resource_id: String(trip.resource),\n        data: JSON.stringify([{ date: trip.date, period: trip.period, sub_resource_id: 0 }]),\n    });\n    const result = await requestWproc(\"launch\", undefined, body);\n    return mutationResult(result, \"预约\", `${trip.date} ${trip.time}（北京时间）\\n可在「我的预约」查看。`);\n}\n\nfunction mutationResult(result, operation, detail = \"\") {\n    const { data, error, httpStatus } = result;\n    const code = businessCode(data);\n    const message = cleanText(data?.m);\n    if (!error && (code === \"0\" || (code === \"\" && message === \"操作成功\"))) {\n        return [`${operation}成功。`, detail].filter(Boolean).join(\"\\n\");\n    }\n    if (code === \"10042\") {\n        return \"登录会话已失效。请在官方页面登录后重新运行。\\n状态 login_required · e: 10042\";\n    }\n    if (/^-?[0-9]{1,12}$/.test(code)) {\n        return `${operation}未成功。${message ? \"\\n\" + message.slice(0, 160) : \"\"}\\n状态 business_error · e: ${code}`;\n    }\n    const details = [error || \"unexpected_response\", httpStatus].filter(Boolean).join(\" · \");\n    return `${operation}结果待确认。请先到「我的预约」核对，再决定是否重试。\\n状态 ${details}`;\n}\n\nfunction activeTrip(reservation) {\n    const id = nonnegativeInteger(reservation?.id);\n    const period = nonnegativeInteger(reservation?.hall_appointment_data_id)\n        || nonnegativeInteger(reservation?.periodList?.[0]?.id);\n    const parts = /^([^ T]+)[ T](\\d{1,2}:\\d{2}(?::\\d{2})?)$/.exec(cleanText(reservation?.appointment_tim));\n    if (!(id > 0) || !(period > 0) || !parts) {\n        return null;\n    }\n    const date = normalizedDate(parts[1]);\n    const time = normalizedTime(parts[2]);\n    if (!date || !time) {\n        return null;\n    }\n    const seconds = parts[2].split(\":\")[2] ?? \"00\";\n    const departure = Date.parse(`${date}T${time}:${seconds}+08:00`);\n    if (!Number.isFinite(departure) || dateInBeijing(0, new Date(departure)) !== date) {\n        return null;\n    }\n    const name = cleanText(reservation?.resource_name) || \"路线名称未知\";\n    return { id, period, departure, name, title: `${date} ${time} ${name}` };\n}\n\nasync function activeTrips() {\n    if (window.location.origin !== WPROC_ORIGIN) {\n        return { message: WRONG_ORIGIN };\n    }\n    const result = await requestActiveReservations();\n    const error = queryError(result);\n    if (error) {\n        return { message: error };\n    }\n    const rows = result.data.d?.data;\n    if (!Array.isArray(rows)) {\n        return { message: \"无法读取预约列表。\\n状态 unexpected_response\" };\n    }\n    const trips = rows.map(activeTrip).filter(Boolean);\n    if (rows.length && trips.length === 0) {\n        return { message: \"无法识别当前预约的时间或编号。\\n状态 unexpected_response\" };\n    }\n    return { trips };\n}\n\nasync function showNextRideCode() {\n    const { message, trips } = await activeTrips();\n    if (message) {\n        return { ready: \"no\", message };\n    }\n    const now = Date.now();\n    const afterDepartureWindow = 30 * 60 * 1000;\n    const nearest = trips.filter(({ departure }) => departure >= now - afterDepartureWindow)\n        .sort((a, b) => Math.abs(a.departure - now) - Math.abs(b.departure - now) || b.departure - a.departure)[0];\n    if (!nearest) {\n        return { ready: \"no\", message: \"当前没有临近或尚未发车的班车预约。\" };\n    }\n    const result = await requestWproc(\"get-sign-qrcode\", {\n        type: \"0\", id: String(nearest.id), hall_appointment_data_id: String(nearest.period),\n    });\n    const error = queryError(result);\n    if (error) {\n        const reason = cleanText(result.data?.m).slice(0, 160);\n        return { ready: \"no\", message: [nearest.title, error, reason].filter(Boolean).join(\"\\n\") };\n    }\n    const code = result.data.d?.code;\n    if (typeof code !== \"string\" || !code.trim()) {\n        return { ready: \"no\", message: `${nearest.title}\\nWProc 未返回有效的乘车码。\\n状态 no_ride_code` };\n    }\n    // Preserve the exact service payload for the native QR encoder.\n    const title = nearest.title.replace(/[/:\\\\]/g, \"-\");\n    return { ready: \"yes\", code, title };\n}\n\nfunction shuttleDirection(routeName) {\n    const name = cleanText(routeName);\n    if (/往返|双向|循环|200\\s*号|十三陵|[↔⇄⇆⇌]/.test(name)) {\n        return null;\n    }\n    // Match 新燕园 as a whole so that it does not count as 燕园 as well.\n    const route = name.replace(/[（(][^()（）]*[）)]/g, \"\");\n    const campuses = route.match(/新燕园|燕园/g);\n    if (campuses?.length !== 2 || campuses[0] === campuses[1]) {\n        return null;\n    }\n    return campuses[0] === \"新燕园\" ? \"to-yanyuan\" : \"to-xinyanyuan\";\n}\n\nasync function planNearestBooking(direction) {\n    if (direction !== \"to-yanyuan\" && direction !== \"to-xinyanyuan\") {\n        return { ready: \"no\", message: \"请选定乘车方向。\" };\n    }\n    const active = await activeTrips();\n    if (active.message) {\n        return { ready: \"no\", message: active.message };\n    }\n    const now = new Date();\n    const current = active.trips.filter((trip) => trip.departure > now.getTime() && shuttleDirection(trip.name) === direction)\n        .sort((first, second) => first.departure - second.departure);\n\n    // The PKU booking guide covers today and the following seven days.\n    const lastDay = 7;\n    for (let offset = 0; offset <= lastDay; offset += 1) {\n        const date = dateInBeijing(offset, now);\n        const reserved = current.find((trip) => dateInBeijing(0, new Date(trip.departure)) === date);\n        if (reserved) {\n            return { ready: \"no\", message: `当天已有同方向的班车预约。\\n${reserved.title}` };\n        }\n        const result = await requestWproc(\"list-page\", scheduleParams(date));\n        const error = queryError(result);\n        if (error) {\n            return { ready: \"no\", message: error };\n        }\n\n        const trips = collectTrips(result.data.d?.list, date);\n        if (!trips) {\n            return { ready: \"no\", message: \"无法读取班次列表。\\n状态 unexpected_response\" };\n        }\n        for (const trip of trips) {\n            const resource = nonnegativeInteger(trip.resourceId);\n            const slot = nonnegativeInteger(trip.period);\n            if (shuttleDirection(trip.name) === direction && trip.margin > 0 && resource > 0\n                && slot !== null && upcomingDeparture(date, trip.time)) {\n                return {\n                    ready: \"yes\",\n                    summary: `${date} ${trip.time}（北京时间）\\n${trip.name}`,\n                    token: btoa(JSON.stringify([resource, date, slot, trip.time])),\n                };\n            }\n        }\n    }\n    const label = direction === \"to-yanyuan\" ? \"新燕园 → 燕园\" : \"燕园 → 新燕园\";\n    return { ready: \"no\", message: `预约窗口内没有查到 ${label} 方向有余座、尚未发车的班次。` };\n}\n\nasync function runCampusOperation(operation, input) {\n    if (window.location.origin !== WPROC_ORIGIN) {\n        return { ready: \"no\", message: \"当前内置网页尚未进入班车系统。\\n状态 wrong_origin\" };\n    }\n    switch (operation) {\n        case \"qr\":\n            return showNextRideCode();\n        case \"nearest\":\n            return planNearestBooking(input);\n        case \"book\":\n            return { ready: \"yes\", message: await submitBooking(input) };\n        default:\n            return { ready: \"no\", message: \"快捷入口不可用。\" };\n    }\n}\n";
-function drawBoardingCode({ code, title }) {
+function randomKey() {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function withSafariLock(name, callback) {
+    return navigator.locks ? navigator.locks.request(`marchkov-lite.safari.${name}`, callback) : callback();
+}
+
+function createPanel() {
+    const host = document.createElement("div");
+    const shadow = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = `
+        dialog { box-sizing: border-box; width: min(92vw, 440px); max-height: 84vh;
+            border: 0; border-radius: 18px; padding: 24px; background: #fff; color: #152539;
+            font: 16px -apple-system, system-ui, sans-serif; text-align: center; }
+        dialog::backdrop { background: #102033a6; }
+        h2 { font-size: 21px; margin: 0 24px 14px; }
+        p { margin: 12px 0; white-space: pre-line; overflow-wrap: anywhere; }
+        button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 11px 13px;
+            background: #eaf2fa; color: #134676; margin: 4px; }
+        .close { position: absolute; top: 8px; right: 8px; background: transparent; line-height: 1; }
+        canvas { display: block; margin: 0 auto; width: min(100%, 340px); height: auto;
+            image-rendering: pixelated; }
+        input { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; }
+    `;
+    const dialog = document.createElement("dialog");
+    const heading = document.createElement("h2");
+    heading.id = "marchkov-title";
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const art = document.createElement("div");
+    const message = document.createElement("p");
+    message.setAttribute("aria-live", "polite");
+    const actions = document.createElement("div");
+    const close = button("关闭", () => dialog.close());
+    close.className = "close";
+    dialog.append(close, heading, art, message, actions);
+    shadow.append(style, dialog);
+    document.body.append(host);
+    return { dialog, heading, art, message, actions };
+}
+
+function button(label, select) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.textContent = label;
+    item.addEventListener("click", (event) => {
+        if (event.isTrusted) {
+            select();
+        }
+    });
+    return item;
+}
+
+function current(id) {
+    return id === job && panel?.dialog.open;
+}
+
+function drawCode(code) {
     qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
     const qr = qrcode(0, "M");
     qr.addData(code, "Byte");
     qr.make();
     const modules = qr.getModuleCount();
-    const width = 640;
-    const quietZone = 4;
-    const scale = Math.floor((width - 48) / (modules + 2 * quietZone));
-    const left = Math.floor((width - modules * scale) / 2);
-    const top = 146 + quietZone * scale;
-    const height = top + (modules + quietZone) * scale + 24;
-
-    const image = new DrawContext();
-    image.size = new Size(width, height);
-    image.opaque = true;
-    image.setFillColor(Color.white());
-    image.fillRect(new Rect(0, 0, width, height));
-    image.setFillColor(Color.black());
+    const quiet = 4;
+    const scale = 8;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = (modules + quiet * 2) * scale;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "乘车二维码");
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#000";
     for (let row = 0; row < modules; row += 1) {
         for (let column = 0; column < modules; column += 1) {
             if (qr.isDark(row, column)) {
-                image.fillRect(new Rect(left + column * scale, top + row * scale, scale, scale));
+                context.fillRect((quiet + column) * scale, (quiet + row) * scale, scale, scale);
             }
         }
     }
-
-    image.setTextColor(Color.black());
-    image.setTextAlignedCenter();
-    image.setFont(Font.boldSystemFont(38));
-    image.drawTextInRect("班车乘车码", new Rect(24, 24, width - 48, 48));
-    const label = title.replace(/^(\d{4}-\d{2}-\d{2} \d{2})-(\d{2}) /, "$1:$2 ");
-    image.setFont(Font.systemFont(25));
-    image.drawTextInRect(label, new Rect(32, 80, width - 64, 65));
-    return image.getImage();
+    return canvas;
 }
 
-const WPROC_ORIGIN = "https://wproc.pku.edu.cn";
-const WPROC_PAGE = WPROC_ORIGIN + "/v2/site/index";
-const IAAA_ORIGIN = "https://iaaa.pku.edu.cn";
-const WPROC_LOGIN = WPROC_ORIGIN + "/api/login/main?redirect_url=" + encodeURIComponent(WPROC_PAGE);
-const LOGIN_INSTRUCTIONS = "在北大统一身份认证页按提示登录。等页面跳回班车系统后，再关闭内置网页。";
-const MENU = [
-    { title: "最近一班乘车码", value: "qr" },
-    { title: "定位预约最近一班", detail: "按当前位置选方向并提交一次", value: "nearest" },
-];
-
-async function notify(message, title = "Marchkov-Lite") {
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = message;
-    alert.addAction("好");
-    await alert.presentAlert();
-}
-
-async function confirm(title, message, action) {
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = message;
-    alert.addAction(action);
-    alert.addCancelAction("返回");
-    return (await alert.presentAlert()) === 0;
-}
-
-async function mainMenu() {
-    const table = new UITable();
-    table.showSeparators = true;
-    const header = new UITableRow();
-    header.isHeader = true;
-    header.addText("Marchkov-Lite");
-    table.addRow(header);
-
-    let selection = null;
-    for (const item of MENU) {
-        const row = new UITableRow();
-        row.height = item.detail ? 60 : 48;
-        row.addText(item.title, item.detail ?? "");
-        row.dismissOnSelect = true;
-        row.onSelect = () => { selection = item.value; };
-        table.addRow(row);
+function display(id, message, options = [], image = null, heading = "Marchkov-Lite") {
+    if (!current(id)) {
+        return;
     }
-    await table.present();
-    return selection;
+    panel.heading.textContent = heading;
+    panel.message.textContent = message;
+    panel.actions.replaceChildren(...options.map(([label, action]) => button(label, action)));
+    panel.art.replaceChildren(...(image ? [image] : []));
 }
 
-function withTimeout(task, milliseconds = 15000) {
-    let timer;
-    const expiry = new Promise((_, reject) => {
-        timer = Timer.schedule(milliseconds, false, () => reject(new Error("web_timeout")));
-    });
-    return Promise.race([task, expiry]).finally(() => timer?.invalidate());
-}
-
-class WebStepError extends Error {
-    constructor(step, timedOut = false) {
-        super(step);
-        this.step = step;
-        this.code = timedOut ? `${step}_timeout` : step;
-    }
-}
-
-async function webStep(step, start, timeout) {
+function createPrivateEntry(id) {
+    let key;
     try {
-        return await withTimeout(start(), timeout);
-    } catch (error) {
-        throw new WebStepError(step, error?.message === "web_timeout");
-    }
-}
-
-function explainWebError(error) {
-    const messages = {
-        wproc_load: "Scriptable 内未能加载班车首页。",
-        wproc_login_load: "Scriptable 内未能打开班车系统的登录入口。",
-        wproc_auth_view: "无法显示北大班车登录页。",
-        wproc_auth_pending: "返回时还在北大认证页。请完成认证，等页面自动跳回班车系统后再关闭。",
-        wproc_auth_landing: "班车登录跳转到了意外页面。",
-        web_origin: "无法确认内置网页的所在站点。",
-        web_eval: "班车页面未完成脚本通讯。",
-        web_result: "班车页面返回了无法解析的结果。",
-    };
-    const message = messages[error?.step] ?? "操作未完成，请重新运行。";
-    return `${message}\n状态 ${error instanceof WebStepError ? error.code : "scriptable_error"}`;
-}
-
-function needsLogin(result) {
-    return result?.ready === "no"
-        && /状态 (login_required|wrong_origin|redirect|html_response|http_error · HTTP 401)\b/.test(result.message);
-}
-
-async function loginPageState(view) {
-    const page = await webStep("web_origin", () => view.evaluateJavaScript(
-        'JSON.stringify([window.location.origin, window.location.pathname === "/v2/site/index"])',
-        false,
-    ));
-    try {
-        const state = JSON.parse(page);
-        if (Array.isArray(state) && typeof state[0] === "string" && typeof state[1] === "boolean") {
-            return state;
+        key = readStored("localStorage", LAUNCH_KEY);
+        if (!key) {
+            key = randomKey();
+            localStorage.setItem(LAUNCH_KEY, key);
         }
     } catch {
-        // Report page inspection failures without including the current URL.
+        display(id, "Safari 无法保存专属启动地址。你仍可以在页面上确认预约。");
+        return;
     }
-    throw new WebStepError("web_origin");
-}
-
-class CampusSession {
-    async signIn(reason) {
-        const instructions = reason ? `${explainWebError(reason)}\n\n${LOGIN_INSTRUCTIONS}` : LOGIN_INSTRUCTIONS;
-        if (!await confirm("登录北大班车", instructions, "打开班车登录")) {
-            return false;
-        }
-        // Use the same view for the official sign-in and its return to WProc.
-        const view = new WebView();
-        await webStep("wproc_login_load", () => view.loadURL(WPROC_LOGIN));
-        let [origin, onHomePage] = await loginPageState(view);
-        if (origin !== WPROC_ORIGIN && origin !== IAAA_ORIGIN) {
-            throw new WebStepError("wproc_auth_landing");
-        }
-        if (origin !== WPROC_ORIGIN || !onHomePage) {
+    const address = `${SAFARI_LAUNCH_URL}&key=${key}`;
+    const field = document.createElement("input");
+    field.value = address;
+    field.readOnly = true;
+    field.setAttribute("aria-label", "专属启动地址");
+    display(id, "将此地址复制到 Safari 版快捷指令的 URL 动作。以后从该入口启动，找不到近班预约时会自动定位预约。", [
+        ["复制地址", async () => {
             try {
-                await view.present();
+                await navigator.clipboard.writeText(address);
+                if (current(id)) panel.message.textContent = "地址已复制。请粘贴到快捷指令的 URL 动作。";
             } catch {
-                throw new WebStepError("wproc_auth_view");
+                field.focus();
+                field.select();
             }
-            [origin] = await loginPageState(view);
-        }
-        if (origin === IAAA_ORIGIN) {
-            throw new WebStepError("wproc_auth_pending");
-        }
-        if (origin !== WPROC_ORIGIN) {
-            throw new WebStepError("wproc_auth_landing");
-        }
-        this.view = view;
-        return true;
-    }
-
-    async run(operation, input = null, { readOnly = true } = {}) {
-        let attemptedLogin = false;
-        try {
-            if (!this.view) {
-                const view = new WebView();
-                try {
-                    await webStep("wproc_load", () => view.loadURL(WPROC_PAGE));
-                    this.view = view;
-                } catch (error) {
-                    if (!readOnly) {
-                        throw error;
-                    }
-                    if (!await this.signIn(error)) {
-                        return null;
-                    }
-                    attemptedLogin = true;
-                }
-            }
-            let result = await this.evaluate(operation, input);
-            if (readOnly && !attemptedLogin && needsLogin(result)) {
-                if (!await this.signIn()) {
-                    return null;
-                }
-                result = await this.evaluate(operation, input);
-            }
-            if (readOnly && needsLogin(result)) {
-                return { ready: "no", message: `班车系统仍未识别本次登录。请等认证页跳回班车系统后再关闭网页。\n${result.message}` };
-            }
-            return result;
-        } catch (error) {
-            this.view = null;
-            const diagnosis = explainWebError(error);
-            const message = readOnly ? diagnosis : `提交结果待确认。请先查看「我的预约」，再决定是否重试。\n${diagnosis}`;
-            return { ready: "no", message };
-        }
-    }
-
-    async evaluate(operation, input) {
-        const origin = await webStep("web_origin", () => this.view.evaluateJavaScript("window.location.origin", false));
-        if (origin !== WPROC_ORIGIN) {
-            return { ready: "no", message: "当前内置网页尚未进入班车系统。\n状态 wrong_origin" };
-        }
-        const invocation = `runCampusOperation(${JSON.stringify(operation)}, ${JSON.stringify(input)})`;
-        const rejected = {
-            ready: "no",
-            message: operation === "book"
-                ? "提交结果待确认。请先到「我的预约」核对。\n状态 page_script_failed"
-                : "班车页面脚本执行失败。\n状态 page_script_failed",
-        };
-        // A callback action should return undefined to WebKit, not a Promise.
-        const source = `(() => {\n${CAMPUS_SCRIPT}\n${invocation}.then((value) => completion(JSON.stringify(value)), () => completion(JSON.stringify(${JSON.stringify(rejected)})));\n})();`;
-        const timeout = operation === "nearest" ? 50000 : 15000;
-        const json = await webStep("web_eval", () => this.view.evaluateJavaScript(source, true), timeout);
-        try {
-            const result = typeof json === "string" ? JSON.parse(json) : null;
-            if (result?.ready === "yes" || result?.ready === "no") {
-                return result;
-            }
-        } catch {
-            // WebKit should pass a JSON string through the Scriptable callback.
-        }
-        throw new WebStepError("web_result");
-    }
+        }],
+        ["返回出码", () => launch({ kind: "qr" })],
+    ], field, "专属一键预约");
 }
 
-async function showCode(session) {
-    const result = await session.run("qr");
-    if (!result) {
-        return;
-    }
-    if (result.ready === "yes") {
-        await QuickLook.present(drawBoardingCode(result), true);
-    } else {
-        await notify(result.message, "乘车码");
-    }
+function requiresSignIn(result) {
+    return result?.ready === "no"
+        && /(?:^|\n)状态 (login_required|redirect|html_response|http_error · HTTP 401)\b/.test(result.message);
 }
 
-async function chooseBookingDirection() {
+function saveContinuation(task) {
+    const state = randomKey();
+    const record = JSON.stringify({
+        state, task: { ...task, triedLogin: true }, expires: Date.now() + RESUME_LIFETIME,
+    });
+    let tabRecord = record;
     try {
-        Location.setAccuracyToTenMeters();
-        const direction = bookingDirection(await Location.current());
-        if (direction) {
-            return direction;
-        }
+        localStorage.setItem(RESUME_KEY, record);
+        tabRecord = state;
     } catch {
-        // The user can still state the intended direction if location is unavailable.
+        // A tab-local continuation is enough if the official login returns in this tab.
     }
-    const alert = new Alert();
-    alert.title = "确认预约方向";
-    alert.message = "定位不可用或接近新燕园边界。请选择本次预约方向。";
-    alert.addAction("预约 新燕园 → 燕园");
-    alert.addAction("预约 燕园 → 新燕园");
-    alert.addCancelAction("返回");
-    return ["to-yanyuan", "to-xinyanyuan"][await alert.presentAlert()] ?? null;
+    try {
+        sessionStorage.setItem(RESUME_KEY, tabRecord);
+    } catch {
+        return tabRecord === state ? state : null;
+    }
+    return state;
 }
 
-async function bookNearest(session) {
-    const direction = await chooseBookingDirection();
-    if (!direction) {
+function resumeThroughLogin(id, task) {
+    const state = saveContinuation(task);
+    const home = new URL(HOME_PATH, WPROC_ORIGIN);
+    const login = new URL("/api/login/main", WPROC_ORIGIN);
+    if (state) home.searchParams.set(RESUME_PARAM, state);
+    login.searchParams.set("redirect_url", home.href);
+    if (!state) {
+        display(id, "Safari 无法保留当前操作。完成登录后，请从主屏幕重新打开班车快捷指令。", [
+            ["打开 IAAA 登录", () => window.location.assign(login.href)],
+        ]);
         return;
     }
-    const plan = await session.run("nearest", direction);
-    if (!plan) {
-        return;
-    }
-    if (plan.ready !== "yes") {
-        await notify(plan.message, "定位预约");
-        return;
-    }
-    const result = await session.run("book", plan.token, { readOnly: false });
-    await notify(result.message, plan.summary);
+    const message = task.kind === "book-code" && task.booking.ready === "yes"
+        ? "预约成功，正在打开 IAAA 以继续取码…"
+        : "正在打开北大统一身份认证…";
+    display(id, message);
+    window.location.assign(login.href);
 }
 
-async function main() {
-    const session = new CampusSession();
-    if (args.queryParameters?.mode === "qr") {
-        await showCode(session);
+function finish(id, task, result, priorMessage = "") {
+    if (!current(id)) return;
+    if (result.code) {
+        const title = result.title.replace(/^(\d{4}-\d{2}-\d{2} \d{2})-(\d{2}) /, "$1:$2 ");
+        display(id, title, [["设置一键预约", () => createPrivateEntry(id)]],
+            drawCode(result.code), result.temporary ? "临时乘车码" : "班车乘车码");
         return;
     }
-    for (;;) {
-        const selected = await mainMenu();
-        if (selected === null) {
+    const message = [...new Set([priorMessage, result.message].filter(Boolean))].join("\n\n");
+    if (requiresSignIn(result)) {
+        if (!task.triedLogin) {
+            resumeThroughLogin(id, task);
+        } else {
+            display(id, message, [["重新打开 IAAA", () => resumeThroughLogin(id, task)]]);
+        }
+        return;
+    }
+    display(id, message);
+}
+
+function detectDirection() {
+    return new Promise((resolve) => {
+        if (!navigator.geolocation) {
+            resolve(null);
             return;
         }
-        try {
-            if (selected === "qr") {
-                await showCode(session);
-            } else if (selected === "nearest") {
-                await bookNearest(session);
-            }
-        } catch (error) {
-            await notify(explainWebError(error));
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) => resolve(bookingDirection({
+                latitude: coords.latitude, longitude: coords.longitude, horizontalAccuracy: coords.accuracy,
+            })),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 },
+        );
+    });
+}
+
+async function planAndBook(id, task) {
+    const plan = await planNearestBooking(task.direction, true);
+    if (!current(id)) return;
+    if (!plan.token) {
+        finish(id, task, plan);
+        return;
+    }
+    if (!task.automatic && task.confirmed !== plan.token) {
+        display(id, plan.summary, [["确认预约并出码", () => launch({ ...task, confirmed: plan.token })]],
+            null, "预约最近一班");
+        return;
+    }
+
+    const booking = await submitBookingResult(plan.token);
+    if (!current(id)) return;
+    if (booking.ready !== "yes" && !booking.unavailable) {
+        if (booking.authRejected) {
+            finish(id, task, booking);
+        } else {
+            // A redirect or timeout on POST is ambiguous. Replaying could create another booking.
+            display(id, booking.message);
         }
+        return;
+    }
+    await runTask(id, { kind: "book-code", booking, name: plan.name });
+}
+
+async function runTask(id, task) {
+    if (task.kind === "book-code") {
+        const code = await showBookingCode(task.booking, task.name);
+        finish(id, task, code, task.booking.message);
+        return;
+    }
+    if (task.kind === "plan") {
+        await withSafariLock("booking", () => current(id) && planAndBook(id, task));
+        return;
+    }
+    if (task.kind === "locate") {
+        const direction = await detectDirection();
+        if (!current(id)) return;
+        if (direction) {
+            await runTask(id, { ...task, kind: "plan", direction });
+        } else {
+            display(id, "定位不可用或接近新燕园边界。请选择乘车方向。",
+                DIRECTIONS.map(([label, route]) => [label, () => launch({ ...task, kind: "plan", direction: route })]));
+        }
+        return;
+    }
+
+    const nearbyOnly = task.kind === "qr";
+    const result = await showNextRideCode(nearbyOnly);
+    if (!current(id)) return;
+    if (nearbyOnly && result.reason === "no_reservation") {
+        if (task.automatic) {
+            await runTask(id, { ...task, kind: "locate" });
+        } else {
+            display(id, "前后 10 分钟内没有查到预约。", [
+                ["定位找车", () => launch({ ...task, kind: "locate" })],
+                ["查看已有预约", () => launch({ ...task, kind: "reservations" })],
+                ["设置一键预约", () => createPrivateEntry(id)],
+            ]);
+        }
+        return;
+    }
+    finish(id, task, result);
+}
+
+function launch(task) {
+    panel ??= createPanel();
+    if (!panel.dialog.open) panel.dialog.showModal();
+    const id = ++job;
+    display(id, task.kind === "locate" ? "正在定位…" : "正在查询班车…");
+    if (task.kind === "setup") {
+        display(id, "绑定专属地址后，没有临近预约时会自动定位和预约。", [
+            ["生成专属启动地址", () => createPrivateEntry(id)],
+        ], null, "专属一键预约");
+        return;
+    }
+    runTask(id, task).catch(() => display(id, "操作未完成。若刚提交了预约，请先到班车系统核对结果。"));
+}
+
+function launchFromAddress() {
+    const address = new URL(window.location.href);
+    const parameters = new URLSearchParams(address.hash.slice(1));
+    const kind = parameters.get("marchkov");
+    if (kind === "qr" || kind === "setup") {
+        const key = parameters.get("key");
+        const automatic = Boolean(key && key === readStored("localStorage", LAUNCH_KEY));
+        takeContinuation(null);
+        address.hash = "";
+        history.replaceState(history.state, "", address);
+        launch({ kind, automatic });
+        return true;
+    }
+    return false;
+}
+
+function parseContinuation(value) {
+    try {
+        const record = JSON.parse(value);
+        return record?.task && Number.isFinite(record.expires) ? record : null;
+    } catch {
+        return null;
     }
 }
 
-try {
-    await main();
-} catch {
-    await notify("无法打开 Marchkov-Lite。请从 Scriptable 再运行一次脚本。");
+function takeContinuation(state) {
+    const tab = readStored("sessionStorage", RESUME_KEY);
+    const tabRecord = parseContinuation(tab);
+    const expected = state ?? tabRecord?.state ?? tab;
+    const shared = parseContinuation(readStored("localStorage", RESUME_KEY));
+    const matchesShared = shared && expected && shared.state === expected;
+    const matchesTab = tabRecord && (state === null || tabRecord.state === state);
+    const record = matchesShared ? shared : (matchesTab ? tabRecord : null);
+    try {
+        if (matchesShared) localStorage.removeItem(RESUME_KEY);
+        if (state === null || tab === state || matchesTab) sessionStorage.removeItem(RESUME_KEY);
+    } catch {
+        // A continuation must be consumed before an operation is allowed to run.
+        return null;
+    }
+    return record?.expires > Date.now() ? record.task : null;
 }
-Script.complete();
+
+function handleEntry() {
+    const address = new URL(window.location.href);
+    const state = address.searchParams.get(RESUME_PARAM);
+    if (state === null && launchFromAddress()) return;
+    if (state === null && !readStored("sessionStorage", RESUME_KEY)) return;
+    if (state !== null) {
+        address.searchParams.delete(RESUME_PARAM);
+        const kind = new URLSearchParams(address.hash.slice(1)).get("marchkov");
+        if (kind === "qr" || kind === "setup") address.hash = "";
+        history.replaceState(history.state, "", address);
+    }
+    const entryJob = job;
+    Promise.resolve(withSafariLock("resume", () => {
+        if (entryJob !== job) return;
+        const task = takeContinuation(state);
+        if (task) launch(task);
+    })).catch(() => { /* a blocked lock leaves the ordinary Safari page available */ });
+}
+
+if (window.top === window && window.location.origin === WPROC_ORIGIN && window.location.pathname === HOME_PATH) {
+    window.addEventListener("hashchange", handleEntry);
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) handleEntry();
+    });
+    handleEntry();
+}
+
+})();

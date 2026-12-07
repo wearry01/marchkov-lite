@@ -2,48 +2,6 @@ function upcomingDeparture(date, time) {
     return Date.parse(`${date}T${time}:00+08:00`) > Date.now();
 }
 
-async function prepareBooking(selection, dayChoices) {
-    if (window.location.origin !== WPROC_ORIGIN) {
-        return { ready: "no", message: WRONG_ORIGIN };
-    }
-    const day = dayChoices.indexOf(selection);
-    if (day === -1) {
-        return { ready: "no", message: "请选择预约日期。" };
-    }
-    const date = dateInBeijing(day);
-    const result = await requestWproc("list-page", scheduleParams(date));
-    const error = queryError(result);
-    if (error) {
-        return { ready: "no", message: error };
-    }
-    const trips = collectTrips(result.data.d?.list, date);
-    if (!trips) {
-        return { ready: "no", message: "无法读取班次列表。\n状态 unexpected_response" };
-    }
-
-    const options = {};
-    for (const { time, name, margin, resourceId, period } of trips) {
-        const resource = nonnegativeInteger(resourceId);
-        const slot = nonnegativeInteger(period);
-        if (!(margin > 0) || !(resource > 0) || slot === null || !upcomingDeparture(date, time)) {
-            continue;
-        }
-        const label = `${time}  ${name} · 余座 ${margin}`;
-        let option = label;
-        for (let number = 2; Object.hasOwn(options, option); number += 1) {
-            option = `${label}（班次 ${number}）`;
-        }
-        options[option] = {
-            summary: `${date}（北京时间）\n${option}`,
-            token: btoa(JSON.stringify([resource, date, slot, time])),
-        };
-    }
-    if (Object.keys(options).length === 0) {
-        return { ready: "no", message: `${date} 没有查到有余座且尚未发车的班次。` };
-    }
-    return { ready: "yes", options };
-}
-
 function unpackBooking(token) {
     try {
         const [rawResource, date, rawPeriod, time] = JSON.parse(atob(token));
@@ -59,10 +17,6 @@ function unpackBooking(token) {
         // A missing selection or an unreadable token cannot authorize a request.
     }
     return null;
-}
-
-async function submitBooking(token) {
-    return (await submitBookingResult(token)).message;
 }
 
 async function submitBookingResult(token) {
@@ -104,7 +58,7 @@ function mutationResult(result, operation, detail = "") {
         return [`${operation}成功。`, detail].filter(Boolean).join("\n");
     }
     if (code === "10042") {
-        return "登录会话已失效。请在官方页面登录后重新运行。\n状态 login_required · e: 10042";
+        return "班车登录会话已失效。\n状态 login_required · e: 10042";
     }
     if (/^-?[0-9]{1,12}$/.test(code)) {
         return `${operation}未成功。${message ? "\n" + message.slice(0, 160) : ""}\n状态 business_error · e: ${code}`;

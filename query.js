@@ -74,42 +74,8 @@ function nonnegativeInteger(value) {
     return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
 
-function formatSchedule(routes, date) {
-    const title = `${date} 班次（北京时间）`;
-    const trips = collectTrips(routes, date);
-    if (!trips) {
-        return `${title}\n无法读取班次列表。\n状态 unexpected_response`;
-    }
-    if (trips.length === 0) {
-        return `${title}\nWProc 未返回这一天的班次。`;
-    }
-    const lines = trips.map(({ time, name, margin }) => {
-        const seats = margin === null ? "余座未知" : `余座 ${margin}`;
-        return `${time}  ${name} · ${seats}`;
-    });
-    return [`${title} · 共 ${lines.length} 班`, "", ...lines].join("\n");
-}
-
-function formatReservations(reservations) {
-    if (!Array.isArray(reservations)) {
-        return "无法读取预约列表。\n状态 unexpected_response";
-    }
-    if (reservations.length === 0) {
-        return "我的预约\n当前没有预约。";
-    }
-    const lines = reservations.map((reservation) => {
-        const time = cleanText(reservation?.appointment_tim);
-        const name = cleanText(reservation?.resource_name);
-        return [time, name].filter(Boolean).join(" · ");
-    }).filter(Boolean);
-    if (lines.length === 0) {
-        return "无法读取预约详情。\n状态 unexpected_response";
-    }
-    return [`我的预约 · 共 ${lines.length} 条`, "", ...lines].join("\n");
-}
-
 const WPROC_ORIGIN = "https://wproc.pku.edu.cn";
-const WRONG_ORIGIN = "请在 Safari 打开已登录的北大班车预约页面，再从分享菜单运行。\n状态 wrong_origin";
+const WRONG_ORIGIN = "请用 Safari 打开北大班车页面。\n状态 wrong_origin";
 
 function scheduleParams(date) {
     return { hall_id: "1", time: date, p: "1", page_size: "0" };
@@ -175,30 +141,10 @@ function queryError(result) {
         return "";
     }
     if (code === "10042") {
-        return `WProc 未识别有效的登录会话。请在官方页面确认登录后再试。\n状态 login_required · ${httpStatus} · e: ${code}`;
+        return `班车登录会话已失效。\n状态 login_required · ${httpStatus} · e: ${code}`;
     }
     if (/^\d{1,12}$/.test(code)) {
         return `WProc 返回业务错误。\n状态 business_error · ${httpStatus} · e: ${code}`;
     }
     return `响应缺少可识别的业务码。\n状态 unexpected_response · ${httpStatus}`;
-}
-
-async function query(selection, dayChoices) {
-    if (window.location.origin !== WPROC_ORIGIN) {
-        return WRONG_ORIGIN;
-    }
-    const day = dayChoices.indexOf(selection);
-    const isMyReservations = selection === "我的预约";
-    if (!isMyReservations && day === -1) {
-        return "请选择要查询的日期。";
-    }
-    const date = isMyReservations ? "" : dateInBeijing(day);
-    const result = isMyReservations
-        ? await requestActiveReservations()
-        : await requestWproc("list-page", scheduleParams(date));
-    const error = queryError(result);
-    if (error) {
-        return error;
-    }
-    return isMyReservations ? formatReservations(result.data.d?.data) : formatSchedule(result.data.d?.list, date);
 }
