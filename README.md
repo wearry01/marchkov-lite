@@ -1,58 +1,83 @@
 # Marchkov-Lite
 
-适用于 iPhone 的非官方北大通勤班车工具。主屏幕快捷指令可打开乘车码，也可按当前位置预约最近一班车并出码。
+Marchkov-Lite 是适用于 iPhone 的非官方北大通勤班车工具，支持查看已有预约的乘车码，以及按当前位置预约燕园与新燕园之间的班车。
+
+[安装](#安装) · [用法](#用法) · [进阶](#进阶) · [Q&A](#qa)
 
 ## 安装
 
-1. 在 iPhone 安装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)，然后[下载 0.6.4 脚本](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-0.6.4.scriptable)。在「文件」里将它分享给 Scriptable 并添加，保留脚本名 `Marchkov-Lite-0.6.4`。
-2. [下载并导入已签名的快捷指令](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-QR-0.6.4.shortcut)。在「快捷指令」中打开导入的 `Marchkov-Lite-出码-0.6.4`，选择「添加到主屏幕」。升级时请同时导入这两个文件。
-3. 直接使用快捷指令，或从 Scriptable 菜单选择出码或预约。首次使用或会话失效时，按提示打开 IAAA 登录，等页面跳回班车系统后再关闭，脚本会继续刚才的操作。
+开始前，准备好可以使用北大班车服务的校内账号，并在 iPhone 上安装 [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)。
 
-若导入格式未被识别，可把[备用 JavaScript 文件](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-0.6.4.js)存进 iCloud Drive 的 Scriptable 文件夹，在 Scriptable 中运行同名脚本。
+1. [下载 Marchkov-Lite 0.6.4 脚本](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-0.6.4.scriptable)，存到「文件」。在「文件」中分享给 Scriptable，按提示添加。保留脚本名 `Marchkov-Lite-0.6.4`，快捷指令会按这个名字打开脚本。
+2. 在 Scriptable 里运行脚本，先点「最近一班乘车码」，确认可以读取预约。首次使用或会话过期时，点「打开 IAAA 登录」，完成认证并等网页跳回班车系统，再关闭内置网页。脚本会接着完成原来的操作。
 
-## 一键出码
+如果分享导入失败，可以使用 iCloud 同步导入。启用 Scriptable 的 iCloud 同步后，把[备用 JavaScript 文件](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-0.6.4.js)存入「文件」里的 `iCloud Drive/Scriptable` 文件夹，再回到 Scriptable 打开脚本。
 
-快捷指令先查当前时间前后 10 分钟内的已有预约。若有，就显示时间最接近的一班的乘车码，时间距离相同时优先选尚未发车的班次。
+## 用法
 
-没有临近预约时，快捷指令按定位找同方向的班车。当前时间前后 10 分钟内若有满座或已到发车时间的同方向班次，会优先尝试获取最近一班的「临时乘车码」。其余情况下，已有同向预约时可直接取码，否则提交一次预约，成功后显示该班次的乘车码。临时码以班车系统实际签发为准。
+### 最近一班乘车码
 
-Scriptable 菜单的「最近一班乘车码」只查询已有预约。已发车班次最多回看 10 分钟，未来预约仍参与比较。
+打开已有预约中时间最接近的一班的二维码。已发车的预约只回看 10 分钟，未来的预约也可以查询。这个入口只查已有预约，适合上车前直接出码。
 
-## 连接失败时
+### 定位预约最近一班
 
-出码和预约会检查班车会话。若会话失效，按提示打开 IAAA 完成认证。若关闭网页时还未完成登录，脚本会给出「重新打开 IAAA 登录」的选项。可以用「最近一班乘车码」验证连接，出现没有预约的提示也表示预约列表可读取。
+点选后，按当前位置选择乘车方向并预约最早一班有余座、尚未发车的车。首次用到定位时，可以按系统提示授权 Scriptable。定位不可用或靠近校区边界时，手动选择方向即可。
 
-如果仍有问题，只需反馈结果的「状态」一行。`wproc_load` 指班车首页加载失败，`wproc_login_load` 指官方登录入口加载失败，`wproc_auth_pending` 指关闭内置网页时仍在认证页，`wproc_auth_landing` 指落到了意外的站点。`web_eval` 和 `web_result` 指页面脚本通讯或返回值异常。
+- 在新燕园校区内，预约 **新燕园 → 燕园**。
+- 在新燕园校区外，预约 **燕园 → 新燕园**。
 
-## 定位预约
+脚本从当天起查到未来第 7 天。若查到已有的同向预约，会显示该预约。预约成功后，回到菜单的「最近一班乘车码」即可查看乘车码。
 
-在 Scriptable 菜单点「定位预约最近一班」，首次使用时授权 Scriptable 读取当前位置。
+## 进阶
 
-- 定位明确在新燕园校区内时，预约 **新燕园 → 燕园**。
-- 定位明确在新燕园校区外时，预约 **燕园 → 新燕园**。
-- 定位不可用或定位误差覆盖校区边界时，可手动选本次方向。
+### 快捷指令（Shortcuts）与主屏幕
 
-脚本按北京时间从当天往后找最早一班有余座、尚未发车的同方向班车，查询范围为当天及之后七天。若预计日期已有同向、尚未发车的预约，会显示该记录。只有班车系统明确因会话失效拒绝预约时，脚本才会在重新登录后再提交一次。若结果待确认，请在北大班车系统查看「我的预约」。
+1. [下载已签名的一键出码快捷指令](https://github.com/wearry01/marchkov-lite/raw/refs/heads/main/downloads/v0.6.4/Marchkov-Lite-QR-0.6.4.shortcut)，在 iPhone 上打开文件并按提示导入。升级时，请一起导入同一版本的脚本和快捷指令。
+2. 在「快捷指令」中打开 `Marchkov-Lite-出码-0.6.4` 的编辑页，点「详细信息」并选择「添加到主屏幕」。[Apple 主屏幕设置指南](https://support.apple.com/en-lamr/guide/shortcuts/apd735880972/ios)
 
-定位预约及快捷指令找车时会请求位置。精确坐标只用于 Scriptable 内的边界判断，查询和预约使用日期、编号等业务参数。
+**一键出码可能自动预约。** 它先查当前时间前后 10 分钟内的已有预约。有预约就出码，否则按定位找同方向的车。若这个时间段内有满座或已到发车时间的班次，会优先尝试获取临时乘车码。其余情况下，脚本会使用已有同向预约或自动预约，成功后出码。
 
-校区边界取自 OpenStreetMap 的新燕园校区面。© OpenStreetMap contributors，数据许可为 ODbL。[校区边界](https://www.openstreetmap.org/way/217111712) · [许可与署名](https://www.openstreetmap.org/copyright)
+### iPhone 操作按钮与 Magic Button
 
-## 重新生成
+- **直接绑定。** 在支持操作按钮的 iPhone 上，前往「设置 → 操作按钮」，滑到「快捷指令」，轻点下方的选取按钮并选择 Marchkov-Lite 出码快捷指令。长按操作按钮即可运行。[Apple 操作按钮指南](https://support.apple.com/zh-cn/guide/iphone/iphe89d61d66/ios)
+- **接入 Magic Button 菜单。** 如果你已有一个用按钮唤出的多功能菜单，在「从菜单中选取」里加一项「班车出码」，并在该分支添加「运行快捷指令」，选择刚导入的 Marchkov-Lite 出码快捷指令。[Apple 菜单操作指南](https://support.apple.com/en-gb/guide/shortcuts/apdd7bf369da/ios)
 
-在源码目录下用 Python 3 打包 Scriptable，使用 macOS 的 `shortcuts sign` 签名出码启动器。
+### Siri 与轻点背面
+
+- **Siri。** 可以先把快捷指令重命名为「班车出码」，再唤起 Siri 说「运行班车出码」。如果手机锁着，Siri 会要求解锁以打开 Scriptable。[Apple Siri 指南](https://support.apple.com/guide/shortcuts/run-shortcuts-with-siri-apd07c25bb38/ios)
+- **轻点背面。** 前往「设置 → 辅助功能 → 触控 → 轻点背面」，为轻点两下或三下选择同一条出码快捷指令。[Apple 轻点背面指南](https://support.apple.com/zh-cn/111772)
+
+## Q&A
+
+### 学号和密码交给谁？
+
+学号和密码只在 Scriptable 内打开的北大官方 IAAA 页面填写，由校方完成认证。会话 Cookie 由内置网页管理，脚本借助该会话直接向北大班车系统查询预约、提交预约和获取乘车码。
+
+### 什么时候会定位，坐标会传给谁？
+
+定位只发生在你使用「定位预约最近一班」，或一键出码找不到临近预约而需要找车时。精确坐标只用于在 iPhone 上判断是否位于新燕园。发往班车系统的是预约所需的日期、线路和班次等信息。你也可以手动选择方向。
+
+### 为什么只做这几个功能？
+
+Lite 把上车前取码和临时预约下一班这两件常用操作放进两个入口。只想出码时，直接查已有预约即可。需要挑选日期和班次、使用其他线路、取消预约或查看完整记录时，请使用北大班车系统。[北大班车系统](https://wproc.pku.edu.cn/v2/site/index)
+
+### 临时乘车码可以当作预约凭证吗？
+
+临时码由班车系统签发，供现场核验。座位安排以现场为准。如果预约结果显示「待确认」，可到班车系统的「我的预约」查看。
+
+## 开发与许可
+
+在源码目录用 Python 3 重新打包。出码快捷指令由 macOS 的 `shortcuts sign` 签名。
 
 ```sh
 python3 build_scriptable.py --javascript-output Marchkov-Lite-0.6.4.js
 python3 build.py --home-launcher
 ```
 
-## 许可
+项目代码采用 [MIT 许可](LICENSE)。二维码由本机的 [qrcode-generator 2.0.4](vendor/qrcode-generator-LICENSE.txt) 绘制，该库附有自己的 MIT 许可。
 
-项目代码采用 [MIT 许可](LICENSE)。用于在设备上绘制乘车码的 [qrcode-generator 2.0.4](vendor/qrcode-generator-LICENSE.txt) 附有自己的 MIT 许可。校区边界数据采用上文所述的 ODbL。
+新燕园边界数据来自 OpenStreetMap，© OpenStreetMap contributors，采用 ODbL。[校区边界](https://www.openstreetmap.org/way/217111712) · [许可与署名](https://www.openstreetmap.org/copyright)
 
-## 参考
-
-- [北京大学通勤班车与预约操作手册入口](https://www.cpc.pku.edu.cn/jtcx/tqbc.htm)
+- [北京大学通勤班车与预约操作手册](https://www.cpc.pku.edu.cn/jtcx/tqbc.htm)
 - [Scriptable 定位接口](https://scriptable.app/docs/reference/location/)
 - [Marchkov-Helper 的班次和预约接口实现](https://github.com/VariantConst/Marchkov-Helper/blob/main/lib/services/reservation_service.dart)
