@@ -24,6 +24,7 @@ def main():
         "// @description  北大班车取码与定位预约",
         "// @match        https://wproc.pku.edu.cn/v2/site/index*",
         "// @run-at       document-end",
+        "// @inject-into  content",
         "// @noframes",
         "// @grant        none",
         "// ==/UserScript==",

@@ -40,6 +40,8 @@ function createPanel() {
             border: 0; border-radius: 18px; padding: 24px; background: #fff; color: #152539;
             font: 16px -apple-system, system-ui, sans-serif; text-align: center; }
         dialog::backdrop { background: #102033a6; }
+        dialog.fallback { position: fixed; inset: 50% auto auto 50%; margin: 0;
+            transform: translate(-50%, -50%); z-index: 2147483647; box-shadow: 0 12px 40px #10203355; }
         h2 { font-size: 21px; margin: 0 24px 14px; }
         p { margin: 12px 0; white-space: pre-line; overflow-wrap: anywhere; }
         button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 11px 13px;
@@ -326,7 +328,16 @@ async function runTask(id, task) {
 
 function launch(task, onOpen) {
     panel ??= createPanel();
-    if (!panel.dialog.open) panel.dialog.showModal();
+    if (!panel.dialog.open) {
+        panel.dialog.className = "";
+        try {
+            panel.dialog.showModal();
+        } catch (error) {
+            if (error.name !== "InvalidStateError") throw error;
+            panel.dialog.show();
+            panel.dialog.className = "fallback";
+        }
+    }
     onOpen?.();
     const id = ++job;
     display(id, task.kind === "locate" ? "正在定位…" : "正在查询班车…");

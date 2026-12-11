@@ -10,7 +10,7 @@ from uuid import NAMESPACE_OID, uuid5
 
 
 ROOT = Path(__file__).resolve().parent
-SAFARI_VERSION = "0.8.1"
+SAFARI_VERSION = "0.8.2"
 SAFARI_LAUNCHER_NAME = f"Marchkov-Lite-Safari-{SAFARI_VERSION}"
 SAFARI_LAUNCH_URL = "https://wproc.pku.edu.cn/v2/site/index#marchkov=qr"
 
